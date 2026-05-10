@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:haka_comic/utils/extension.dart';
 import 'package:haka_comic/utils/ui.dart';
+import 'package:haka_comic/views/recommendation/recommendation_settings.dart';
 
 class AppNavigationBar extends StatelessWidget {
   const AppNavigationBar({
@@ -204,9 +205,14 @@ class _SideMenuItem extends StatelessWidget {
 }
 
 class AppHeaderBar extends StatelessWidget implements PreferredSizeWidget {
-  const AppHeaderBar({super.key, required this.selectedIndex});
+  const AppHeaderBar({
+    super.key,
+    required this.selectedIndex,
+    this.onRefreshRecommendation,
+  });
 
   final int selectedIndex;
+  final VoidCallback? onRefreshRecommendation;
 
   @override
   Widget build(BuildContext context) {
@@ -220,6 +226,16 @@ class AppHeaderBar extends StatelessWidget implements PreferredSizeWidget {
       backgroundColor: isMine ? Colors.transparent : null,
       systemOverlayStyle: isMine ? systemUiOverlayStyle : null,
       actions: [
+        if (selectedIndex == 1)
+          IconButton(
+            tooltip: '推荐设置',
+            icon: const Icon(Icons.tune),
+            onPressed: () async {
+              final changed =
+                  await showRecommendationSettings(context);
+              if (changed == true) onRefreshRecommendation?.call();
+            },
+          ),
         IconButton(
           onPressed: () => context.push('/search'),
           icon: const Icon(Icons.search),

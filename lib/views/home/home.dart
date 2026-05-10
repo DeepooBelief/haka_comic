@@ -15,6 +15,13 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> {
   int _selectedIndex = 0;
+  final _recRefreshSignal = ValueNotifier(0);
+
+  @override
+  void dispose() {
+    _recRefreshSignal.dispose();
+    super.dispose();
+  }
 
   Widget _buildAppNavigationBar() => AppNavigationBar(
     selectedIndex: _selectedIndex,
@@ -32,7 +39,11 @@ class _HomeState extends State<Home> {
         return Scaffold(
           extendBodyBehindAppBar: _selectedIndex == 1,
           appBar: UiMode.m1(context)
-              ? AppHeaderBar(selectedIndex: _selectedIndex)
+              ? AppHeaderBar(
+                  selectedIndex: _selectedIndex,
+                  onRefreshRecommendation: () =>
+                      _recRefreshSignal.value++,
+                )
               : null,
           body: Row(
             children: [
@@ -44,7 +55,9 @@ class _HomeState extends State<Home> {
                     Categories(
                       isRouteAnimationCompleted: isRouteAnimationCompleted,
                     ),
-                    const PersonalizedRecommendation(),
+                    PersonalizedRecommendation(
+                      refreshSignal: _recRefreshSignal,
+                    ),
                     const Mine(),
                   ],
                 ),

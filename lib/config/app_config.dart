@@ -107,6 +107,15 @@ class AppConf {
   /// 是否启用边缘滑动切换章节
   bool _enableChapterSwipe = true;
 
+  /// 推荐算法 - 时效衰减半衰期（天）
+  double _recHalfLife = 30.0;
+
+  /// 推荐算法 - 探索（发现）内容比例
+  double _recSerendipity = 0.15;
+
+  /// 推荐算法 - 作者偏好权重倍数
+  double _recAuthorWeight = 2.0;
+
   /// 预加载的图片数量
   int _preloadImageCount = 4;
 
@@ -168,6 +177,12 @@ class AppConf {
         prefsWithCache.getBool('enablePageAnimation') ?? true;
     instance._enableChapterSwipe =
         prefsWithCache.getBool('enableChapterSwipe') ?? true;
+    instance._recHalfLife =
+        prefsWithCache.getDouble('recHalfLife') ?? 30.0;
+    instance._recSerendipity =
+        prefsWithCache.getDouble('recSerendipity') ?? 0.15;
+    instance._recAuthorWeight =
+        prefsWithCache.getDouble('recAuthorWeight') ?? 2.0;
     instance._preloadImageCount =
         prefsWithCache.getInt('preloadImageCount') ?? 4;
     instance._menuLocked = prefsWithCache.getBool('menuLocked') ?? false;
@@ -368,6 +383,21 @@ class AppConf {
     SharedPreferencesUtil.prefsWithCache.setBool('enableChapterSwipe', value);
   }
 
+  set recHalfLife(double value) {
+    _recHalfLife = value;
+    SharedPreferencesUtil.prefsWithCache.setDouble('recHalfLife', value);
+  }
+
+  set recSerendipity(double value) {
+    _recSerendipity = value;
+    SharedPreferencesUtil.prefsWithCache.setDouble('recSerendipity', value);
+  }
+
+  set recAuthorWeight(double value) {
+    _recAuthorWeight = value;
+    SharedPreferencesUtil.prefsWithCache.setDouble('recAuthorWeight', value);
+  }
+
   set preloadImageCount(int value) {
     _preloadImageCount = value;
     SharedPreferencesUtil.prefsWithCache.setInt('preloadImageCount', value);
@@ -415,6 +445,9 @@ class AppConf {
   bool get enableGesture => _enableGesture;
   bool get enablePageAnimation => _enablePageAnimation;
   bool get enableChapterSwipe => _enableChapterSwipe;
+  double get recHalfLife => _recHalfLife;
+  double get recSerendipity => _recSerendipity;
+  double get recAuthorWeight => _recAuthorWeight;
   int get preloadImageCount => _preloadImageCount;
   bool get menuLocked => _menuLocked;
 

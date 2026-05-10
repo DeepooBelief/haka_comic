@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:haka_comic/config/app_config.dart';
 import 'package:haka_comic/database/history_helper.dart';
 import 'package:haka_comic/database/read_record_helper.dart';
 import 'package:haka_comic/network/http.dart';
@@ -18,10 +19,6 @@ class RecommendationEngine {
   /// inflated to a perfect 1.0 score. Value ≈ weight of one recently-finished,
   /// moderately-sized book (recency=1 × completion=1.5 × engagement=1.5).
   static const _minConfidenceThreshold = 2.0;
-
-  /// Fix 3 — Serendipity: fraction of the final list filled with exploration
-  /// picks from categories adjacent to the user's top preferences.
-  static const _serendipityRatio = 0.15;
 
   /// Number of adjacent (less-dominant) categories used as serendipity source.
   static const _serendipityCats = 2;
@@ -65,7 +62,7 @@ class RecommendationEngine {
       }
 
       final days = now.difference(updatedAt).inDays.clamp(0, 365);
-      final recency = exp(-days / 30.0);
+      final recency = exp(-days / AppConf().recHalfLife);
       final completion = h.finished ? 1.5 : 1.0;
 
       // Estimate total pages read across all chapters.
@@ -152,8 +149,8 @@ class RecommendationEngine {
         score += catSum / doc.categories.length;
       }
 
-      // Author is a stronger signal — ×2 weight preserved.
-      score += (authorScores[doc.author] ?? 0.0) * 2;
+      // Author is a stronger signal — weight configurable by user.
+      score += (authorScores[doc.author] ?? 0.0) * AppConf().recAuthorWeight;
 
       return (doc: doc, score: score);
     }).toList()
@@ -172,7 +169,7 @@ class RecommendationEngine {
     }
     serendipityPool.shuffle(_rng);
 
-    final mainLimit = (_resultLimit * (1 - _serendipityRatio)).ceil();
+    final mainLimit = (_resultLimit * (1 - AppConf().recSerendipity)).ceil();
     final serendipityLimit = _resultLimit - mainLimit;
 
     final mainPicks = scored.take(mainLimit).map((e) => e.doc).toList();

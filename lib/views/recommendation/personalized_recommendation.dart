@@ -5,7 +5,9 @@ import 'package:haka_comic/views/comics/common_tmi_list.dart';
 import 'package:haka_comic/views/recommendation/recommendation_engine.dart';
 
 class PersonalizedRecommendation extends StatefulWidget {
-  const PersonalizedRecommendation({super.key});
+  const PersonalizedRecommendation({super.key, this.refreshSignal});
+
+  final ValueNotifier<int>? refreshSignal;
 
   @override
   State<PersonalizedRecommendation> createState() =>
@@ -20,6 +22,13 @@ class _PersonalizedRecommendationState
   void initState() {
     super.initState();
     _future = RecommendationEngine().compute();
+    widget.refreshSignal?.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    widget.refreshSignal?.removeListener(_refresh);
+    super.dispose();
   }
 
   void _refresh() {
