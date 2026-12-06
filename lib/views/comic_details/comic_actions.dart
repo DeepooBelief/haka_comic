@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:haka_comic/database/read_record_helper.dart';
 import 'package:haka_comic/network/models.dart';
@@ -74,6 +74,7 @@ class ComicActionBar extends StatelessWidget {
                     id: comicId,
                     title: data.title,
                     cover: data.thumb.url,
+                    image: data.thumb,
                   ),
                 },
               );

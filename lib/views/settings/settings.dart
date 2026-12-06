@@ -1,11 +1,14 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart' hide Block;
+import 'package:haka_comic/utils/common.dart';
+import 'package:haka_comic/views/settings/app_icon.dart';
 import 'package:haka_comic/views/settings/auth.dart';
 import 'package:haka_comic/views/settings/browse_mode.dart';
 import 'package:haka_comic/views/settings/change_image_quality.dart';
 import 'package:haka_comic/views/settings/change_password.dart';
 import 'package:haka_comic/views/settings/clear_cache.dart';
 import 'package:haka_comic/views/settings/comic_block_scale.dart';
+import 'package:haka_comic/views/settings/download_path.dart';
 import 'package:haka_comic/views/settings/logout.dart';
 import 'package:haka_comic/views/settings/pager.dart';
 import 'package:haka_comic/views/settings/theme.dart' as t;
@@ -24,7 +27,14 @@ class Settings extends StatelessWidget {
         child: ListView(
           padding: const .fromLTRB(12, 0, 12, 20),
           children: [
-            const Block(title: '外观', children: [t.Theme(), ThemeColor()]),
+            Block(
+              title: '外观',
+              children: [
+                const t.Theme(),
+                const ThemeColor(),
+                if (isAndroid) const AppIcon(),
+              ],
+            ),
             const SizedBox(height: 20),
             Block(
               title: '哔咔相关',
@@ -51,6 +61,17 @@ class Settings extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 20),
+            Block(
+              title: '代理',
+              children: [
+                MenuListTile.withAction(
+                  icon: Icons.hub_outlined,
+                  title: 'SOCKS5代理',
+                  onTap: () => context.push('/proxy_settings'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
             const Block(
               title: '浏览',
               children: [BrowseMode(), Pager(), ComicBlockScale()],
@@ -72,6 +93,7 @@ class Settings extends StatelessWidget {
             Block(
               title: '通用',
               children: [
+                if (!isIOS) const DownloadPathSetting(),
                 const ClearCache(),
                 const Auth(),
                 MenuListTile.withAction(

@@ -1,5 +1,5 @@
 import 'dart:ui';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:haka_comic/network/models.dart';
 import 'package:haka_comic/utils/extension.dart';
@@ -41,7 +41,11 @@ class ProFile extends StatelessWidget {
                   },
                   blendMode: BlendMode.dstIn,
                   child: user.avatar != null
-                      ? UiImage(url: user.avatar!.url, fit: BoxFit.cover)
+                      ? UiImage(
+                          url: user.avatar!.url,
+                          cacheKey: user.avatar!.cacheKey,
+                          fit: BoxFit.cover,
+                        )
                       : Image.asset(
                           'assets/images/default_avatar.jpg',
                           fit: BoxFit.cover,

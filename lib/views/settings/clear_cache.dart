@@ -1,10 +1,11 @@
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:haka_comic/utils/comic_exporter.dart';
 import 'package:haka_comic/views/settings/widgets/menu_list_tile.dart';
+import 'package:haka_comic/widgets/retry_for_image.dart';
 import 'package:haka_comic/widgets/toast.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
@@ -58,6 +59,7 @@ class _ClearCacheState extends State<ClearCache> {
   }
 
   static Future<void> _clearCache(List<String> dirPaths) async {
+    cacheManager.emptyCache(); // 清空 cached_network_image_ce 的缓存
     for (var dirPath in dirPaths) {
       final cacheDir = Directory(dirPath);
       if (cacheDir.existsSync()) {
@@ -93,7 +95,6 @@ class _ClearCacheState extends State<ClearCache> {
       _loadCacheSize(); // 重新加载大小
       Toast.show(message: '缓存已清理');
     } catch (e) {
-      print(e);
       Toast.show(message: '清理缓存失败');
     } finally {
       setState(() => _isClearing = false);

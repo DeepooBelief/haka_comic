@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:haka_comic/network/models.dart';
 import 'package:haka_comic/utils/common.dart';
 import 'package:haka_comic/utils/extension.dart';
@@ -35,6 +35,7 @@ class ComicCreator extends StatelessWidget {
             UiImage(
               shape: .circle,
               url: creator?.avatar?.url ?? '',
+              cacheKey: creator?.avatar?.cacheKey,
               width: 40,
               height: 40,
             ),

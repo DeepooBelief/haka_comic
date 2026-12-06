@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:haka_comic/config/app_config.dart';
 import 'package:haka_comic/network/http.dart';
 import 'package:haka_comic/network/models.dart';
@@ -11,9 +11,7 @@ import 'package:haka_comic/widgets/error_page.dart';
 import 'package:haka_comic/widgets/ui_image.dart';
 
 class Categories extends StatefulWidget {
-  const Categories({super.key, required this.isRouteAnimationCompleted});
-
-  final bool isRouteAnimationCompleted;
+  const Categories({super.key});
 
   @override
   State<Categories> createState() => _CategoriesState();
@@ -70,7 +68,7 @@ class _CategoriesState extends State<Categories> with RequestMixin {
       );
     }
     return GridView.builder(
-      cacheExtent: context.height * 1.5,
+      scrollCacheExtent: ScrollCacheExtent.pixels(context.height * 1.5),
       gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: UiMode.m1(context)
             ? 130
@@ -133,6 +131,7 @@ class _CategoriesState extends State<Categories> with RequestMixin {
               elevation: 0,
               child: UiImage(
                 url: item.thumb.url,
+                cacheKey: item.thumb.cacheKey,
                 filterQuality: .medium,
                 cacheWidth: 150,
               ),

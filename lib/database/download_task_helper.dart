@@ -1,10 +1,10 @@
-import 'package:flutter/material.dart';
+import 'dart:convert';
 import 'package:haka_comic/network/models.dart';
 import 'package:haka_comic/views/download/background_downloader.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:sqlite_async/sqlite_async.dart' hide SqliteOpenFactory;
+import 'package:sqlite_async/sqlite_async.dart';
 import 'package:path/path.dart' as p;
-import 'package:haka_comic/database/utils.dart' show SqliteOpenFactory;
+import 'package:haka_comic/database/utils.dart';
 
 final migrations = SqliteMigrations()
   ..add(
@@ -69,11 +69,25 @@ final migrations = SqliteMigrations()
       await tx.execute('''
           CREATE INDEX IF NOT EXISTS idx_chapter_image_chapter_id 
           ON chapter_image(chapter_id)
+      ''');
+    }),
+  )
+  ..add(
+    SqliteMigration(2, (tx) async {
+      await tx.execute('''
+          ALTER TABLE download_comic ADD COLUMN image TEXT;
+        ''');
+    }),
+  )
+  ..add(
+    SqliteMigration(3, (tx) async {
+      await tx.execute('''
+          ALTER TABLE download_task ADD COLUMN source TEXT NOT NULL DEFAULT 'download';
         ''');
     }),
   );
 
-class DownloadTaskHelper with ChangeNotifier {
+class DownloadTaskHelper {
   DownloadTaskHelper._create();
 
   static final _instance = DownloadTaskHelper._create();
@@ -86,11 +100,15 @@ class DownloadTaskHelper with ChangeNotifier {
 
   String get dbName => 'download_task.db';
 
+  String? _encodeImage(ImageDetail? image) {
+    return image == null ? null : jsonEncode(image.toJson());
+  }
+
   Future<void> initialize() async {
     if (isInitialized) return;
     final dbPath = (await getApplicationSupportDirectory()).path;
     _db = SqliteDatabase.withFactory(
-      SqliteOpenFactory(path: p.join(dbPath, dbName)),
+      ForeignKeysOnSqliteOpenFactory(path: p.join(dbPath, dbName)),
     );
     await migrations.migrate(_db);
     isInitialized = true;
@@ -115,30 +133,42 @@ class DownloadTaskHelper with ChangeNotifier {
 
   /// 插入或者更新下载任务列表
   Future<void> insert(List<ComicDownloadTask> tasks) async {
-    notifyListeners();
     await _db.writeTransaction((tx) async {
       for (var task in tasks) {
         await tx.execute(
           '''
-            INSERT INTO download_task (id, total, completed, status)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO download_task (id, total, completed, status, source)
+            VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
               total = excluded.total,
               completed = excluded.completed,
-              status = excluded.status
+              status = excluded.status,
+              source = excluded.source
           ''',
-          [task.comic.id, task.total, task.completed, task.status.name],
+          [
+            task.comic.id,
+            task.total,
+            task.completed,
+            task.status.name,
+            task.source.name,
+          ],
         );
 
         await tx.execute(
           '''
-            INSERT INTO download_comic (id, title, cover)
-            VALUES (?, ?, ?)
+            INSERT INTO download_comic (id, title, cover, image)
+            VALUES (?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
               title = excluded.title,
-              cover = excluded.cover
+              cover = excluded.cover,
+              image = excluded.image
           ''',
-          [task.comic.id, task.comic.title, task.comic.cover],
+          [
+            task.comic.id,
+            task.comic.title,
+            task.comic.cover,
+            _encodeImage(task.comic.image),
+          ],
         );
 
         await tx.executeBatch(
@@ -186,8 +216,10 @@ class DownloadTaskHelper with ChangeNotifier {
           t.total,
           t.completed,
           t.status,
+          t.source,
           c.title,
-          c.cover
+          c.cover,
+          c.image
         FROM download_task t
         JOIN download_comic c ON t.id = c.id
         ORDER BY t.created_at ASC
@@ -206,8 +238,10 @@ class DownloadTaskHelper with ChangeNotifier {
                   id: taskId,
                   title: row['title'],
                   cover: row['cover'],
+                  image: ImageDetail.tryParse(row['image']),
                 ),
                 chapters: [],
+                source: DownloadTaskSource.fromName(row['source']),
               )
               ..total = row['total']
               ..completed = row['completed']
@@ -287,9 +321,14 @@ class DownloadTaskHelper with ChangeNotifier {
 
   Future<DownloadComic> getDownloadComic(String id) async {
     final result = await _db.get(
-      'SELECT id, title, cover FROM download_comic WHERE id = ?',
+      'SELECT id, title, cover, image FROM download_comic WHERE id = ?',
       [id],
     );
-    return DownloadComic.fromJson(result);
+    return DownloadComic(
+      id: result['id'],
+      title: result['title'],
+      cover: result['cover'],
+      image: ImageDetail.tryParse(result['image']),
+    );
   }
 }

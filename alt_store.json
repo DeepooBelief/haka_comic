@@ -3,7 +3,7 @@
   "subtitle": "第三方哗咔漫画跨平台客户端",
   "description": "用于通过 AltStore / SideStore 安装与更新 HaKa Comic（iOS IPA）。",
   "website": "https://github.com/raoxwup/haka_comic",
-  "iconURL": "https://raw.githubusercontent.com/raoxwup/haka_comic/main/assets/icons/ios/Light.png",
+  "iconURL": "https://raw.githubusercontent.com/raoxwup/haka_comic/main/assets/icons/ios/AppIcon.png",
   "apps": [
     {
       "name": "HaKa Comic",
@@ -11,46 +11,46 @@
       "developerName": "raoxwup",
       "subtitle": "第三方哗咔漫画客户端",
       "localizedDescription": "第三方哗咔漫画跨平台客户端（学习/练习项目）。",
-      "iconURL": "https://raw.githubusercontent.com/raoxwup/haka_comic/main/assets/icons/ios/Light.png",
+      "iconURL": "https://raw.githubusercontent.com/raoxwup/haka_comic/main/assets/icons/ios/AppIcon.png",
       "versions": [
         {
-          "version": "1.2.3",
-          "buildVersion": "1.2.3",
-          "date": "2026-04-30T16:30:38Z",
-          "downloadURL": "https://github.com/raoxwup/haka_comic/releases/download/1.2.3/no-codesign-ios-v1.2.3.ipa",
-          "size": 12725958,
+          "version": "1.2.8",
+          "buildVersion": "1.2.8",
+          "date": "2026-12-03T09:55:01Z",
+          "downloadURL": "https://github.com/raoxwup/haka_comic/releases/download/1.2.8/no-codesign-ios-v1.2.8.ipa",
+          "size": 12847818,
+          "minOSVersion": "15.0"
+        },
+        {
+          "version": "1.2.7",
+          "buildVersion": "1.2.7",
+          "date": "2026-08-14T07:45:22Z",
+          "downloadURL": "https://github.com/raoxwup/haka_comic/releases/download/1.2.7/no-codesign-ios-v1.2.7.ipa",
+          "size": 13182030,
           "minOSVersion": "13.0"
         },
         {
-          "version": "1.2.2",
-          "buildVersion": "1.2.2",
-          "date": "2026-04-28T15:53:11Z",
-          "downloadURL": "https://github.com/raoxwup/haka_comic/releases/download/1.2.2/no-codesign-ios-v1.2.2.ipa",
-          "size": 12638428,
+          "version": "1.2.6",
+          "buildVersion": "1.2.6",
+          "date": "2026-07-02T09:31:32Z",
+          "downloadURL": "https://github.com/raoxwup/haka_comic/releases/download/1.2.6/no-codesign-ios-v1.2.6.ipa",
+          "size": 13090484,
           "minOSVersion": "13.0"
         },
         {
-          "version": "1.2.1",
-          "buildVersion": "1.2.1",
-          "date": "2026-04-28T15:13:09Z",
-          "downloadURL": "https://github.com/raoxwup/haka_comic/releases/download/1.2.1/no-codesign-ios-v1.2.1.ipa",
-          "size": 12638460,
+          "version": "1.2.5",
+          "buildVersion": "1.2.5",
+          "date": "2026-05-21T13:17:01Z",
+          "downloadURL": "https://github.com/raoxwup/haka_comic/releases/download/1.2.5/no-codesign-ios-v1.2.5.ipa",
+          "size": 17132831,
           "minOSVersion": "13.0"
         },
         {
-          "version": "1.2.0",
-          "buildVersion": "1.2.0",
-          "date": "2026-04-08T03:45:00Z",
-          "downloadURL": "https://github.com/raoxwup/haka_comic/releases/download/1.2.0/no-codesign-ios-v1.2.0.ipa",
-          "size": 12524382,
-          "minOSVersion": "13.0"
-        },
-        {
-          "version": "1.1.4",
-          "buildVersion": "1.1.4",
-          "date": "2026-03-08T07:37:02Z",
-          "downloadURL": "https://github.com/raoxwup/haka_comic/releases/download/1.1.4/no-codesign-ios-v1.1.4.ipa",
-          "size": 12478946,
+          "version": "1.2.4",
+          "buildVersion": "1.2.4",
+          "date": "2026-05-14T08:31:39Z",
+          "downloadURL": "https://github.com/raoxwup/haka_comic/releases/download/1.2.4/no-codesign-ios-v1.2.4.ipa",
+          "size": 12953456,
           "minOSVersion": "13.0"
         }
       ],
@@ -61,8 +61,14 @@
           "NSFaceIDUsageDescription": "Biometric authentication is required.",
           "NSPhotoLibraryUsageDescription": "Allow Runner to access your photos."
         }
-      }
+      },
+      "tintColor": "#F54F32",
+      "category": "entertainment"
     }
   ],
-  "news": []
+  "news": [],
+  "tintColor": "#F54F32",
+  "featuredApps": [
+    "com.github.raoxwup.hakacomic"
+  ]
 }

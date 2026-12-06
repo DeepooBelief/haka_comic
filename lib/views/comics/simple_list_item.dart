@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_context_menu/flutter_context_menu.dart';
 import 'package:go_router/go_router.dart';
 import 'package:haka_comic/network/models.dart';
@@ -91,6 +91,7 @@ class SimpleListItem extends StatelessWidget {
                 aspectRatio: 1 / 1.4,
                 child: UiImage(
                   url: doc.thumb.url,
+                  cacheKey: doc.thumb.cacheKey,
                   cacheWidth: 140,
                   shape: .rectangle,
                   borderRadius: BorderRadius.circular(12),

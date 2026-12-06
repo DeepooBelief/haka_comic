@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:haka_comic/config/app_config.dart';
@@ -10,7 +10,6 @@ import 'package:haka_comic/utils/common.dart';
 import 'package:haka_comic/utils/log.dart';
 import 'package:haka_comic/utils/request/request.dart';
 import 'package:haka_comic/views/download/fetch_local_images.dart';
-import 'package:haka_comic/views/import_comics/fetch_import_images.dart';
 import 'package:haka_comic/views/reader/state/comic_state.dart';
 import 'package:haka_comic/views/reader/state/read_mode.dart';
 import 'package:haka_comic/views/reader/utils/image_preload_controller.dart';
@@ -53,7 +52,6 @@ class ReaderProvider extends RequestProvider {
         switch (type) {
           ReaderType.network => fetchChapterImages,
           ReaderType.local => fetchLocalImages,
-          ReaderType.import => fetchImportImages,
         };
 
     handler = request.useRequest(
@@ -64,7 +62,13 @@ class ReaderProvider extends RequestProvider {
       onSuccess: (data, _) {
         Log.i('Fetch chapter images success', data.toString());
         preloadController.replaceItems(data);
-        preloadController.onAnchorChanged([0]);
+        // 用当前实际起始页作为预加载锚点，
+        // 否则从历史进度页打开 / 切章后，预加载会一直围绕第 0 页，
+        // 与用户实际在看的位置错开。
+        final anchor = readMode.isDoublePage
+            ? toCorrectMultiPageNo(_pageNo, 2)
+            : _pageNo;
+        preloadController.onAnchorChanged([anchor]);
       },
       onError: (e, _) {
         Log.e('Fetch chapter images error', error: e);
@@ -92,9 +96,40 @@ class ReaderProvider extends RequestProvider {
   /// 是否显示顶部/底部工具栏
   bool showToolbar = false;
 
+  /// 是否显示菜单锁定按钮
+  bool showMenuLock = false;
+
+  /// 锁定状态下菜单锁定按钮是否展开
+  bool menuLockExpanded = false;
+
+  /// 展开锁定状态下的菜单锁定按钮
+  void expandMenuLock() {
+    if (menuLockExpanded) return;
+    menuLockExpanded = true;
+    notifyListeners();
+  }
+
+  /// 收起锁定状态下的菜单锁定按钮
+  void collapseMenuLock() {
+    if (!menuLockExpanded) return;
+    menuLockExpanded = false;
+    notifyListeners();
+  }
+
+  /// 隐藏菜单锁定按钮
+  void hideMenuLock() {
+    if (!showMenuLock && !menuLockExpanded) return;
+    showMenuLock = false;
+    menuLockExpanded = false;
+    notifyListeners();
+  }
+
   /// 隐藏工具栏（仅在显示时生效）
   void hideToolbar() {
-    if (!showToolbar) return;
+    if (!showToolbar) {
+      hideMenuLock();
+      return;
+    }
     openOrCloseToolbar();
   }
 
@@ -120,6 +155,10 @@ class ReaderProvider extends RequestProvider {
       }
 
       showToolbar = willShowToolbar;
+      showMenuLock = willShowToolbar;
+      if (!willShowToolbar) {
+        menuLockExpanded = false;
+      }
       SystemChrome.setEnabledSystemUIMode(
         showToolbar ? SystemUiMode.edgeToEdge : SystemUiMode.immersive,
       );
@@ -186,6 +225,12 @@ class ReaderProvider extends RequestProvider {
   void go(Chapter chapter) {
     this.chapter = chapter;
     pageNo = 0;
+    // 切章后必须把 PageController 重置到 0，否则 PageView 在新章节
+    // 长度不足时会 clamp，但不一定回调 onPageChanged，
+    // 导致预加载锚点停留在旧章节的页码上。
+    if (pageController.hasClients) {
+      pageController.jumpToPage(0);
+    }
     handler.run(FetchChapterImagesPayload(id: id, order: chapter.order));
   }
 
@@ -452,10 +497,20 @@ class ReaderProvider extends RequestProvider {
     preloadController = ImagePreloadController<ImageBase>(
       items: images,
       urlResolver: (image) => image.url,
+      cacheKeyResolver: (image) => image.cacheKey,
       context: context,
       type: type,
       maxPreloadCount: AppConf().preloadImageCount,
     );
+  }
+
+  /// 更新预加载解码宽度（与显示端保持一致，保证 ImageCache 命中）
+  void updatePreloadCacheWidth(int? cacheWidth) {
+    if (preloadController.cacheWidth == cacheWidth) return;
+    preloadController.cacheWidth = cacheWidth;
+    // cacheWidth 变化会改变 ImageCache key，
+    // 旧的已预加载记录必须失效，否则后续锚点落在这些 index 上时不会重新预解码
+    preloadController.invalidatePreloaded();
   }
 
   final volumeController = VolumeButtonController();

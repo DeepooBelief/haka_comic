@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:haka_comic/network/http.dart';
 import 'package:haka_comic/network/models.dart';
@@ -149,6 +149,7 @@ class _KnightRankState extends State<KnightRank> with RequestMixin {
                 children: [
                   UiImage(
                     url: user.avatar?.url ?? '',
+                    cacheKey: user.avatar?.cacheKey,
                     width: 48,
                     height: 48,
                     shape: .circle,

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:haka_comic/utils/extension.dart';
 import 'package:haka_comic/widgets/base_page.dart';
@@ -92,10 +92,16 @@ class ComicSection extends StatelessWidget {
 }
 
 class ComicItem extends StatelessWidget {
-  const ComicItem({super.key, required this.url, required this.uid});
+  const ComicItem({
+    super.key,
+    required this.url,
+    required this.uid,
+    this.cacheKey,
+  });
 
   final String url;
   final String uid;
+  final String? cacheKey;
 
   @override
   Widget build(BuildContext context) {
@@ -106,6 +112,7 @@ class ComicItem extends StatelessWidget {
         width: _kComicItemWidth,
         child: UiImage(
           url: url,
+          cacheKey: cacheKey,
           cacheWidth: 150,
           shape: .rectangle,
           borderRadius: BorderRadius.circular(8),

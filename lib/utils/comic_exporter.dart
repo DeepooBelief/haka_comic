@@ -1,9 +1,9 @@
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:haka_comic/rust/api/compress.dart';
-import 'package:haka_comic/rust/api/simple.dart';
+import 'package:haka_comic/rust/api/pdf.dart';
 import 'package:haka_comic/utils/android_download_saver.dart';
 import 'package:haka_comic/utils/common.dart';
 import 'package:haka_comic/utils/loader.dart';
@@ -42,9 +42,7 @@ class ComicExporter {
       Log.e('Export comics failed', error: e, stackTrace: st);
       Toast.show(message: '导出失败');
     } finally {
-      if (context.mounted) {
-        Loader.hide(context);
-      }
+      Loader.hide();
       onComplete?.call();
     }
   }
@@ -54,16 +52,14 @@ class ComicExporter {
     required List<ComicExportItem> items,
     required ExportFileType type,
   }) async {
-    final selectedDirectoryPath = await FilePicker.platform.getDirectoryPath();
+    final selectedDirectoryPath = await FilePicker.getDirectoryPath();
 
     if (selectedDirectoryPath == null) {
       Toast.show(message: '未选择导出目录');
       return;
     }
 
-    if (context.mounted) {
-      Loader.show(context);
-    }
+    Loader.show();
 
     for (final item in items) {
       final destPath = p.join(
@@ -85,9 +81,7 @@ class ComicExporter {
     required List<ComicExportItem> items,
     required ExportFileType type,
   }) async {
-    if (context.mounted) {
-      Loader.show(context);
-    }
+    Loader.show();
 
     final path = await _buildIosExportPath(items: items, type: type);
     final success = await SaveToFolderIos.copy(path);
@@ -103,15 +97,13 @@ class ComicExporter {
       return;
     }
 
-    if (context.mounted) {
-      Loader.show(context);
-    }
+    Loader.show();
 
-    final cacheDir = await getApplicationCacheDirectory();
+    final tempDir = await _createCleanTempDirectory();
 
     for (final item in items) {
       final fileName = '${item.fileStem}.${type.name}';
-      final destPath = p.join(cacheDir.path, exportFileTempDir, fileName);
+      final destPath = p.join(tempDir.path, fileName);
 
       await _buildFile(
         sourceFolderPath: item.sourceFolderPath,

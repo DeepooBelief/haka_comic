@@ -5,15 +5,18 @@ import 'dart:isolate';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:haka_comic/database/download_task_helper.dart';
-import 'package:haka_comic/network/desktop_proxy_coordinator.dart';
 import 'package:haka_comic/network/http.dart' show fetchChapterImagesIsolate;
 import 'package:haka_comic/network/models.dart';
+import 'package:haka_comic/network/proxy_config.dart';
+import 'package:haka_comic/network/proxy_controller.dart';
 import 'package:haka_comic/network/proxy_overrides.dart';
 import 'package:haka_comic/network/utils.dart';
-import 'package:haka_comic/utils/common.dart';
 import 'package:haka_comic/utils/extension.dart';
 import 'package:haka_comic/utils/log.dart';
+import 'package:haka_comic/views/download/download_storage.dart';
+import 'package:haka_comic/views/download/download_storage_migration.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:pool/pool.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -28,6 +31,7 @@ class BackgroundDownloader {
 
   static StreamController<List<ComicDownloadTask>>? _tasksController;
   static StreamController<int>? _speedController;
+  static StreamController<void>? _storageController;
   static ProxyListener? _proxyListener;
 
   static StreamController<List<ComicDownloadTask>> get streamController {
@@ -39,6 +43,10 @@ class BackgroundDownloader {
     return _speedController ??= StreamController<int>.broadcast();
   }
 
+  static Stream<void> get storageChangeStream {
+    return (_storageController ??= StreamController<void>.broadcast()).stream;
+  }
+
   static Future<void> initialize() {
     return _initializeFuture ??= _doInitialize();
   }
@@ -48,12 +56,7 @@ class BackgroundDownloader {
     final readyCompleter = Completer<void>();
     Map<String, dynamic>? initialProxyPayload;
 
-    if (isDesktop) {
-      final initialProxy =
-          desktopProxyCoordinator.currentProxy ??
-          await desktopProxyCoordinator.syncNow();
-      initialProxyPayload = initialProxy?.toPayload();
-    }
+    initialProxyPayload = appProxyController.currentProxy.toPayload();
 
     _mainReceivePort = receivePort;
     _workerIsolate = await Isolate.spawn(_downloadIsolateEntry, (
@@ -81,22 +84,32 @@ class BackgroundDownloader {
                 ? null
                 : StackTrace.fromString(logMessage.stackTrace!),
           );
+        case WorkerInitializationFailure failure:
+          if (!readyCompleter.isCompleted) {
+            readyCompleter.completeError(
+              StateError(failure.error),
+              StackTrace.fromString(failure.stackTrace),
+            );
+          }
       }
     });
 
-    await readyCompleter.future;
-
-    if (isDesktop) {
-      _proxyListener ??= (proxy) {
-        _postMessage(
-          WorkerMessage(
-            type: WorkerMessageType.proxy,
-            payload: proxy.toPayload(),
-          ),
-        );
-      };
-      desktopProxyCoordinator.addListener(_proxyListener!);
+    try {
+      await readyCompleter.future;
+    } catch (_) {
+      _disposeWorker(closeStreams: false);
+      rethrow;
     }
+
+    _proxyListener ??= (proxy) {
+      _postMessage(
+        WorkerMessage(
+          type: WorkerMessageType.proxy,
+          payload: proxy.toPayload(),
+        ),
+      );
+    };
+    appProxyController.addListener(_proxyListener!);
   }
 
   static void getTasks() {
@@ -105,6 +118,10 @@ class BackgroundDownloader {
 
   static void addTask(ComicDownloadTask task) {
     _postMessage(task);
+  }
+
+  static void importCompletedTask(ComicDownloadTask task) {
+    _postMessage(WorkerMessage(type: WorkerMessageType.import, payload: task));
   }
 
   static void pauseTask(String taskId) {
@@ -123,7 +140,49 @@ class BackgroundDownloader {
     );
   }
 
+  static Future<void> stopForStorageChange() async {
+    try {
+      await initialize();
+    } catch (error, stackTrace) {
+      Log.w(
+        'download worker was unavailable before storage change',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      _disposeWorker(closeStreams: false);
+      return;
+    }
+    final sendPort = _workerSendPort;
+    if (sendPort != null) {
+      final responsePort = ReceivePort();
+      sendPort.send(
+        WorkerMessage(
+          type: WorkerMessageType.shutdown,
+          payload: responsePort.sendPort,
+        ),
+      );
+      try {
+        await responsePort.first.timeout(const Duration(seconds: 10));
+      } finally {
+        responsePort.close();
+        _disposeWorker(closeStreams: false);
+      }
+      return;
+    }
+    _disposeWorker(closeStreams: false);
+  }
+
+  static Future<void> restartAfterStorageChange() async {
+    _disposeWorker(closeStreams: false);
+    await initialize();
+    _storageController?.add(null);
+  }
+
   static void dispose() {
+    _disposeWorker(closeStreams: true);
+  }
+
+  static void _disposeWorker({required bool closeStreams}) {
     _mainReceivePort?.close();
     _mainReceivePort = null;
     _workerSendPort = null;
@@ -133,13 +192,17 @@ class BackgroundDownloader {
     } catch (_) {}
     _workerIsolate = null;
 
-    _tasksController?.close();
-    _tasksController = null;
-    _speedController?.close();
-    _speedController = null;
+    if (closeStreams) {
+      _tasksController?.close();
+      _tasksController = null;
+      _speedController?.close();
+      _speedController = null;
+      _storageController?.close();
+      _storageController = null;
+    }
     final proxyListener = _proxyListener;
     if (proxyListener != null) {
-      desktopProxyCoordinator.removeListener(proxyListener);
+      appProxyController.removeListener(proxyListener);
       _proxyListener = null;
     }
     _initializeFuture = null;
@@ -173,29 +236,34 @@ void _downloadIsolateEntry(
   final (sendPort, rootToken, initialProxyPayload) = args;
   BackgroundIsolateBinaryMessenger.ensureInitialized(rootToken);
 
-  // 下载 Isolate 中安装代理覆盖层，使 Dio 下载请求也走系统代理
-  if (isDesktop) {
-    ProxyHttpOverrides.install();
-    if (initialProxyPayload != null) {
-      DesktopProxyCoordinator.applyProxyConfig(
-        ProxyConfig.fromPayload(initialProxyPayload),
-      );
-    }
+  // 下载 Isolate 中安装代理覆盖层，使 Dio 下载请求也走手动代理。
+  ProxyHttpOverrides.install();
+  if (initialProxyPayload != null) {
+    ProxyController.applyProxyConfig(
+      ProxyConfig.fromPayload(initialProxyPayload),
+    );
   }
 
   final receivePort = ReceivePort();
   final worker = _DownloadWorker(mainSendPort: sendPort);
 
-  sendPort.send(receivePort.sendPort);
-
-  await worker.initialize();
-
-  receivePort.listen(worker.handleMessage);
+  try {
+    await worker.initialize();
+    receivePort.listen(worker.handleMessage);
+    sendPort.send(receivePort.sendPort);
+  } catch (error, stackTrace) {
+    receivePort.close();
+    sendPort.send(
+      WorkerInitializationFailure(
+        error: error.toString(),
+        stackTrace: stackTrace.toString(),
+      ),
+    );
+  }
 }
 
 class _DownloadWorker {
-  _DownloadWorker({required SendPort mainSendPort})
-    : _mainSendPort = mainSendPort;
+  _DownloadWorker({required this._mainSendPort});
 
   static const int _defaultConcurrency = 3;
   static const int _chapterInitConcurrency = 2;
@@ -218,14 +286,22 @@ class _DownloadWorker {
 
   late final _TaskPersistenceCoordinator _persistence;
   late final _SpeedReporter _speedReporter;
-  late final String _downloadRootPath;
+  late final DownloadStorage _storage;
+  late final String _temporaryDownloadRoot;
 
   Future<void> _mutationQueue = Future.value();
   bool _isQueueLoopRunning = false;
+  bool _isShuttingDown = false;
 
   Future<void> initialize() async {
-    _downloadRootPath = await getDownloadDirectory();
+    _storage = await DownloadStorage.load();
+    await _storage.ensureReady();
+    _temporaryDownloadRoot = p.join(
+      (await getApplicationCacheDirectory()).path,
+      'download_temp',
+    );
     await _taskHelper.initialize();
+    await _cleanupOrphanImportDirs();
 
     _persistence = _TaskPersistenceCoordinator(
       helper: _taskHelper,
@@ -238,6 +314,10 @@ class _DownloadWorker {
     );
 
     final restoredTasks = await _taskHelper.getAll();
+    await DownloadStorageMigrator.adoptAndroid128Downloads(
+      _storage,
+      restoredTasks.map((task) => task.comic.title.legalized),
+    );
     _tasks.addAll(restoredTasks);
 
     for (final task in _tasks) {
@@ -358,11 +438,41 @@ class _DownloadWorker {
         await _deleteTasks(List<String>.from(message.payload as List));
         return;
       case WorkerMessageType.proxy:
-        DesktopProxyCoordinator.applyProxyConfig(
+        ProxyController.applyProxyConfig(
           ProxyConfig.fromPayload(message.payload as Map),
         );
         return;
+      case WorkerMessageType.import:
+        await _addImportedTask(message.payload as ComicDownloadTask);
+        return;
+      case WorkerMessageType.shutdown:
+        await _shutdown(message.payload as SendPort);
+        return;
     }
+  }
+
+  Future<void> _shutdown(SendPort responsePort) async {
+    _isShuttingDown = true;
+    for (final task in _tasks) {
+      _cancelTaskExecution(task.comic.id);
+    }
+    while (_isQueueLoopRunning) {
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    }
+    for (final task in _tasks) {
+      await _persistence.flushTaskProgress(task);
+    }
+    responsePort.send(true);
+  }
+
+  /// 导入任务已在导入侧完成文件拷贝，且 total/completed/status 均已置为完成态，
+  /// 这里只负责登记为库条目：加入内存列表、持久化、发布，不进入下载队列。
+  Future<void> _addImportedTask(ComicDownloadTask importedTask) async {
+    _sortChapters(importedTask);
+    _tasks.add(importedTask);
+
+    await _persistence.persistTaskStructure(importedTask);
+    _publishTasks();
   }
 
   Future<void> _pauseTask(String taskId) async {
@@ -469,19 +579,24 @@ class _DownloadWorker {
   }
 
   ComicDownloadTask? _nextRunnableTask() {
+    if (_isShuttingDown) return null;
     final downloadingTask = _findDownloadingTask();
     if (downloadingTask != null) {
       return downloadingTask;
     }
 
     return _tasks.firstWhereOrNull(
-      (task) => task.status == DownloadTaskStatus.queued,
+      (task) =>
+          task.source == DownloadTaskSource.download &&
+          task.status == DownloadTaskStatus.queued,
     );
   }
 
   ComicDownloadTask? _findDownloadingTask() {
     return _tasks.firstWhereOrNull(
-      (task) => task.status == DownloadTaskStatus.downloading,
+      (task) =>
+          task.source == DownloadTaskSource.download &&
+          task.status == DownloadTaskStatus.downloading,
     );
   }
 
@@ -490,6 +605,8 @@ class _DownloadWorker {
   }
 
   Future<void> _runTask(ComicDownloadTask task) async {
+    // 只有下载任务会进入队列（见 _nextRunnableTask / _findDownloadingTask），
+    // 导入任务恒为 completed，不会走到这里。
     final taskId = task.comic.id;
     final sessionId = _openTaskSession(taskId);
     final cancelToken = _replaceCancelToken(taskId);
@@ -502,7 +619,7 @@ class _DownloadWorker {
 
       final api = await _loadApi();
       final plan = _buildDownloadPlan(task, api);
-      final missingJobs = _reconcileTaskProgress(task, plan);
+      final missingJobs = await _reconcileTaskProgress(task, plan);
 
       if (!_canContinueTask(taskId, sessionId)) {
         return;
@@ -515,7 +632,6 @@ class _DownloadWorker {
         return;
       }
 
-      await _createTargetDirectories(missingJobs);
       await _downloadMissingJobs(
         task: task,
         jobs: missingJobs,
@@ -663,7 +779,7 @@ class _DownloadWorker {
             try {
               await _downloadSingleImage(
                 url: job.url,
-                path: job.filePath,
+                relativePath: job.relativePath,
                 cancelToken: cancelToken,
               );
             } catch (error, stackTrace) {
@@ -710,20 +826,22 @@ class _DownloadWorker {
 
   Future<void> _downloadSingleImage({
     required String url,
-    required String path,
+    required String relativePath,
     required CancelToken cancelToken,
   }) async {
-    final targetFile = File(path);
-    if (_isFileReady(targetFile)) {
+    if (await _storage.fileExists(relativePath)) {
       return;
     }
 
-    final tempFile = File('$path.part');
+    final tempFile = File(
+      '${p.joinAll([_temporaryDownloadRoot, ...relativePath.split('/')])}.part',
+    );
 
     await _retry<void>(
       maxAttempts: _maxRetryCount,
       run: (_) async {
         await _safeDeleteFile(tempFile);
+        await tempFile.parent.create(recursive: true);
 
         var previousCount = 0;
         await _dio.download(
@@ -742,11 +860,11 @@ class _DownloadWorker {
           );
         }
 
-        if (await targetFile.exists()) {
-          await _safeDeleteFile(targetFile);
-        }
-
-        await tempFile.rename(targetFile.path);
+        await _storage.writeFile(
+          relativePath: relativePath,
+          sourcePath: tempFile.path,
+        );
+        await _safeDeleteFile(tempFile);
       },
       onRetry: (_, _, _) async {
         await _safeDeleteFile(tempFile);
@@ -754,20 +872,12 @@ class _DownloadWorker {
     );
   }
 
-  Future<void> _createTargetDirectories(List<_DownloadJob> jobs) async {
-    final directories = jobs.map((job) => job.directoryPath).toSet();
-    for (final directoryPath in directories) {
-      await Directory(directoryPath).create(recursive: true);
-    }
-  }
-
   List<_DownloadJob> _buildDownloadPlan(ComicDownloadTask task, Api api) {
     final plan = <_DownloadJob>[];
     final orderedChapters = [...task.chapters]..sort(_compareChapter);
 
     for (final chapter in orderedChapters) {
-      final chapterDirectory = p.join(
-        _downloadRootPath,
+      final chapterDirectory = p.posix.join(
         task.comic.title.legalized,
         '${chapter.order}_${chapter.title.legalized}',
       );
@@ -782,7 +892,7 @@ class _DownloadWorker {
         plan.add(
           _DownloadJob(
             url: image.getIsolateDownloadUrl(api),
-            filePath: p.join(chapterDirectory, fileName),
+            relativePath: p.posix.join(chapterDirectory, fileName),
           ),
         );
       }
@@ -791,15 +901,15 @@ class _DownloadWorker {
     return plan;
   }
 
-  List<_DownloadJob> _reconcileTaskProgress(
+  Future<List<_DownloadJob>> _reconcileTaskProgress(
     ComicDownloadTask task,
     List<_DownloadJob> plan,
-  ) {
+  ) async {
     final missingJobs = <_DownloadJob>[];
     var completed = 0;
 
     for (final job in plan) {
-      if (_isFileReady(File(job.filePath))) {
+      if (await _storage.fileExists(job.relativePath)) {
         completed += 1;
       } else {
         missingJobs.add(job);
@@ -819,23 +929,6 @@ class _DownloadWorker {
     return missingJobs;
   }
 
-  bool _isFileReady(File file) {
-    if (!file.existsSync()) {
-      return false;
-    }
-
-    try {
-      final length = file.lengthSync();
-      if (length > 0) {
-        return true;
-      }
-
-      file.deleteSync();
-    } catch (_) {}
-
-    return false;
-  }
-
   Future<void> _safeDeleteFile(File file) async {
     try {
       if (await file.exists()) {
@@ -845,19 +938,40 @@ class _DownloadWorker {
   }
 
   Future<void> _deleteTaskFolder(ComicDownloadTask task) async {
-    final folder = Directory(
-      p.join(_downloadRootPath, task.comic.title.legalized),
-    );
-
-    if (!await folder.exists()) {
-      return;
-    }
-
     try {
-      await folder.delete(recursive: true);
+      await _storage.deleteDirectory(task.comic.title.legalized);
     } catch (error, stackTrace) {
       _sendLogError(
-        'delete download folder failed (${folder.path})',
+        'delete download folder failed (${task.comic.title})',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  /// 清理导入中途因进程被杀而残留的临时目录（`.import_<digest>`）。
+  /// 导入采用“临时目录写完再整目录 rename”的策略，只有 rename 成功才会出现在
+  /// 最终位置，因此这些残留一定是未完成的导入，可安全删除。
+  Future<void> _cleanupOrphanImportDirs() async {
+    try {
+      final rootPath = _storage.localRootPath;
+      if (rootPath == null) return;
+      final root = Directory(rootPath);
+      if (!await root.exists()) {
+        return;
+      }
+
+      await for (final entity in root.list(followLinks: false)) {
+        if (entity is Directory &&
+            p.basename(entity.path).startsWith('.import_')) {
+          try {
+            await entity.delete(recursive: true);
+          } catch (_) {}
+        }
+      }
+    } catch (error, stackTrace) {
+      _sendLogError(
+        'cleanup orphan import dirs failed',
         error: error,
         stackTrace: stackTrace,
       );
@@ -1019,7 +1133,8 @@ class _TaskPersistenceCoordinator {
 
 class _SpeedReporter {
   _SpeedReporter({required this.onTick}) {
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+    // worker isolate 生命周期内常驻，随 isolate 一同销毁，无需单独持有/取消。
+    Timer.periodic(const Duration(seconds: 1), (_) {
       final currentBytes = _bytesInWindow;
       _bytesInWindow = 0;
 
@@ -1032,7 +1147,6 @@ class _SpeedReporter {
 
   final void Function(int bytesPerSecond) onTick;
 
-  late final Timer _timer;
   int _bytesInWindow = 0;
   int _lastSentBytes = 0;
 
@@ -1043,17 +1157,11 @@ class _SpeedReporter {
 
     _bytesInWindow += bytes;
   }
-
-  void dispose() {
-    _timer.cancel();
-  }
 }
 
 class _DownloadJob {
-  const _DownloadJob({required this.url, required this.filePath});
+  const _DownloadJob({required this.url, required this.relativePath});
 
   final String url;
-  final String filePath;
-
-  String get directoryPath => p.dirname(filePath);
+  final String relativePath;
 }

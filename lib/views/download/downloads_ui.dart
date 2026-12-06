@@ -1,25 +1,46 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'dart:io';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_context_menu/flutter_context_menu.dart';
 import 'package:go_router/go_router.dart';
+import 'package:haka_comic/config/app_config.dart';
 import 'package:haka_comic/database/read_record_helper.dart';
 import 'package:haka_comic/utils/comic_exporter.dart';
 import 'package:haka_comic/utils/common.dart';
 import 'package:haka_comic/utils/extension.dart';
+import 'package:haka_comic/utils/loader.dart';
+import 'package:haka_comic/utils/log.dart';
 import 'package:haka_comic/utils/ui.dart';
 import 'package:haka_comic/views/download/background_downloader.dart';
+import 'package:haka_comic/views/download/download_storage.dart';
+import 'package:haka_comic/views/download/local_comic_importer.dart';
 import 'package:haka_comic/views/reader/state/comic_state.dart';
 import 'package:haka_comic/widgets/empty.dart';
 import 'package:haka_comic/widgets/slide_transition_x.dart';
 import 'package:haka_comic/widgets/toast.dart';
 import 'package:haka_comic/widgets/ui_image.dart';
-import 'package:path/path.dart' as p;
 
 typedef _DownloadTaskAction = ({
   IconData icon,
   void Function(String taskId) action,
 });
+
+enum DownloadTaskSortOrder {
+  oldestFirst('旧到新'),
+  newestFirst('新到旧');
+
+  const DownloadTaskSortOrder(this.label);
+
+  final String label;
+
+  static DownloadTaskSortOrder fromName(String? name) {
+    return values.firstWhere(
+      (value) => value.name == name,
+      orElse: () => oldestFirst,
+    );
+  }
+}
 
 _DownloadTaskAction _resolveDownloadTaskAction(DownloadTaskStatus status) {
   return switch (status) {
@@ -40,7 +61,16 @@ _DownloadTaskAction _resolveDownloadTaskAction(DownloadTaskStatus status) {
 }
 
 class Downloads extends StatefulWidget {
-  const Downloads({super.key});
+  const Downloads({
+    super.key,
+    this.taskStream,
+    this.speedStream,
+    this.onRequestTasks,
+  });
+
+  final Stream<List<ComicDownloadTask>>? taskStream;
+  final Stream<int>? speedStream;
+  final VoidCallback? onRequestTasks;
 
   @override
   State<Downloads> createState() => _DownloadsState();
@@ -50,34 +80,107 @@ class _DownloadsState extends State<Downloads> {
   List<ComicDownloadTask> tasks = [];
   late final StreamSubscription _subscription;
   late final StreamSubscription<int> _speedSubscription;
+  late final StreamSubscription<void> _storageSubscription;
   bool _isSelecting = false;
   Set<String> _selectedTaskIds = {};
   int _downloadSpeed = 0;
+  DownloadStorage? _storage;
+  late DownloadTaskSortOrder _sortOrder = AppConf().downloadTaskSortOrder;
 
   @override
   void initState() {
     super.initState();
-    _subscription = BackgroundDownloader.streamController.stream.listen(
-      (event) => setState(() {
-        tasks = event;
-      }),
+    _resolveStorage();
+    _subscription =
+        (widget.taskStream ?? BackgroundDownloader.streamController.stream)
+            .listen((event) => setState(() => tasks = event));
+    _speedSubscription =
+        (widget.speedStream ??
+                BackgroundDownloader.speedStreamController.stream)
+            .listen((speed) => setState(() => _downloadSpeed = speed));
+    _storageSubscription = BackgroundDownloader.storageChangeStream.listen(
+      (_) => _resolveStorage(),
     );
-    _speedSubscription = BackgroundDownloader.speedStreamController.stream
-        .listen((speed) => setState(() => _downloadSpeed = speed));
-    BackgroundDownloader.getTasks();
+    (widget.onRequestTasks ?? BackgroundDownloader.getTasks).call();
   }
 
   @override
   void dispose() {
     _subscription.cancel();
     _speedSubscription.cancel();
+    _storageSubscription.cancel();
     super.dispose();
+  }
+
+  /// 本地导入漫画的封面以“相对 download 根目录”的形式存库，展示时在此拼回绝对路径，
+  /// 规避应用沙盒目录变化导致绝对路径失效。
+  Future<void> _resolveStorage() async {
+    final storage = await DownloadStorage.load();
+    if (mounted) {
+      setState(() => _storage = storage);
+    }
   }
 
   List<ComicDownloadTask> get _selectedTasks {
     return tasks
         .where((task) => _selectedTaskIds.contains(task.comic.id))
         .toList();
+  }
+
+  List<ComicDownloadTask> get _displayTasks {
+    return switch (_sortOrder) {
+      DownloadTaskSortOrder.oldestFirst => tasks,
+      DownloadTaskSortOrder.newestFirst => tasks.reversed.toList(),
+    };
+  }
+
+  void _setSortOrder(DownloadTaskSortOrder sortOrder) {
+    if (_sortOrder == sortOrder) {
+      return;
+    }
+
+    setState(() => _sortOrder = sortOrder);
+    AppConf().downloadTaskSortOrder = sortOrder;
+  }
+
+  Future<void> _importLocalComic() async {
+    PickedLocalComicSource? source;
+
+    try {
+      source = await LocalComicImporter.pickSource();
+      if (source == null) {
+        return;
+      }
+
+      Loader.show();
+
+      final task = await LocalComicImporter.importSource(
+        source,
+        existingTitles: tasks.map((task) => task.comic.title),
+      );
+
+      BackgroundDownloader.importCompletedTask(task);
+      Toast.show(message: '导入成功');
+    } on LocalComicImportException catch (e) {
+      Toast.show(message: e.message);
+    } catch (e, st) {
+      Log.e('Import local comic failed', error: e, stackTrace: st);
+      Toast.show(message: '导入失败');
+    } finally {
+      if (source != null) {
+        try {
+          await LocalComicImporter.cleanupSource(source);
+        } catch (e, st) {
+          Log.e(
+            'Cleanup local comic import source failed',
+            error: e,
+            stackTrace: st,
+          );
+        }
+      }
+
+      Loader.hide();
+    }
   }
 
   void clearTasks() async {
@@ -111,26 +214,57 @@ class _DownloadsState extends State<Downloads> {
     return _selectedTaskIds.isNotEmpty && isAllCompleted;
   }
 
-  Future<List<ComicExportItem>> _getSelectedExportItems() async {
-    final downloadPath = await getDownloadDirectory();
-    return [
-      for (final task in _selectedTasks)
-        (
-          fileStem: task.comic.title.legalized,
-          sourceFolderPath: p.join(downloadPath, task.comic.title.legalized),
-        ),
-    ];
+  Future<({List<ComicExportItem> items, List<String> cleanupPaths})>
+  _getSelectedExportItems() async {
+    final storage = _storage ?? await DownloadStorage.load();
+    final cleanupPaths = <String>[];
+    final items = <ComicExportItem>[];
+    try {
+      for (final task in _selectedTasks) {
+        final relativePath = task.comic.title.legalized;
+        final sourcePath =
+            storage.absoluteFilePath(relativePath) ??
+            await storage.materializeDirectory(relativePath);
+        if (storage.isAndroidSaf) cleanupPaths.add(sourcePath);
+        items.add((fileStem: relativePath, sourceFolderPath: sourcePath));
+      }
+      return (items: items, cleanupPaths: cleanupPaths);
+    } catch (_) {
+      await _cleanupMaterializedExports(cleanupPaths);
+      rethrow;
+    }
   }
 
   Future<void> _exportSelectedTasks({required ExportFileType type}) async {
-    final items = await _getSelectedExportItems();
-    if (!mounted) return;
-    await ComicExporter.export(
-      context: context,
-      items: items,
-      type: type,
-      onComplete: close,
-    );
+    ({List<ComicExportItem> items, List<String> cleanupPaths})? prepared;
+    try {
+      prepared = await _getSelectedExportItems();
+      if (!mounted) return;
+      await ComicExporter.export(
+        context: context,
+        items: prepared.items,
+        type: type,
+        onComplete: close,
+      );
+    } catch (error, stackTrace) {
+      Log.e(
+        'Prepare downloaded comics for export failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      Toast.show(message: '无法读取下载文件，请检查下载位置权限');
+    } finally {
+      await _cleanupMaterializedExports(prepared?.cleanupPaths ?? const []);
+    }
+  }
+
+  Future<void> _cleanupMaterializedExports(List<String> paths) async {
+    for (final path in paths) {
+      final directory = Directory(path);
+      if (await directory.exists()) {
+        await directory.delete(recursive: true);
+      }
+    }
   }
 
   VoidCallback? exportFile({required ExportFileType type}) {
@@ -169,6 +303,14 @@ class _DownloadsState extends State<Downloads> {
       icon: const Icon(Icons.check),
       value: 'select',
     ),
+    MenuItem(
+      label: Text(
+        '查看详情',
+        style: TextStyle(fontFamily: isLinux ? 'HarmonyOS Sans' : null),
+      ),
+      icon: const Icon(Icons.details),
+      value: 'details',
+    ),
   ];
 
   late final menu = ContextMenu(
@@ -192,6 +334,13 @@ class _DownloadsState extends State<Downloads> {
           _selectedTaskIds.add(task.comic.id);
         });
         break;
+      case 'details':
+        if (task.source == DownloadTaskSource.import) {
+          Toast.show(message: '导入漫画没有详情');
+          return;
+        }
+
+        context.push('/details/${task.comic.id}');
     }
   }
 
@@ -232,6 +381,7 @@ class _DownloadsState extends State<Downloads> {
   @override
   Widget build(BuildContext context) {
     final width = context.width;
+    final displayTasks = _displayTasks;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -260,7 +410,10 @@ class _DownloadsState extends State<Downloads> {
               )
             : _NormalAppBar(
                 onEnterSelection: () => setState(() => _isSelecting = true),
+                onImportLocalComic: _importLocalComic,
                 downloadSpeed: _downloadSpeed,
+                sortOrder: _sortOrder,
+                onSortOrderChanged: _setSortOrder,
               ),
         body: SafeArea(
           child: CustomScrollView(
@@ -278,12 +431,13 @@ class _DownloadsState extends State<Downloads> {
                   childAspectRatio: 2.5,
                 ),
                 itemBuilder: (context, index) {
-                  final task = tasks[index];
+                  final task = displayTasks[index];
                   final isSelected = _selectedTaskIds.contains(task.comic.id);
                   return _DownloadTaskItem(
                     task: task,
                     isSelecting: _isSelecting,
                     isSelected: isSelected,
+                    storage: _storage,
                     contextMenu: menu,
                     onTap: () {
                       if (_isSelecting) {
@@ -302,7 +456,7 @@ class _DownloadsState extends State<Downloads> {
                     downloadSpeed: _downloadSpeed,
                   );
                 },
-                itemCount: tasks.length,
+                itemCount: displayTasks.length,
               ),
             ],
           ),
@@ -382,10 +536,17 @@ class _SelectionAppBar extends StatelessWidget implements PreferredSizeWidget {
 
 class _NormalAppBar extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback onEnterSelection;
+  final VoidCallback onImportLocalComic;
   final int downloadSpeed;
+  final DownloadTaskSortOrder sortOrder;
+  final ValueChanged<DownloadTaskSortOrder> onSortOrderChanged;
+
   const _NormalAppBar({
     required this.onEnterSelection,
+    required this.onImportLocalComic,
     required this.downloadSpeed,
+    required this.sortOrder,
+    required this.onSortOrderChanged,
   });
 
   @override
@@ -393,6 +554,27 @@ class _NormalAppBar extends StatelessWidget implements PreferredSizeWidget {
     return AppBar(
       title: const Text('我的下载'),
       actions: [
+        IconButton(
+          tooltip: '导入漫画',
+          onPressed: onImportLocalComic,
+          icon: const Icon(Icons.file_upload),
+        ),
+        PopupMenuButton<DownloadTaskSortOrder>(
+          tooltip: '排序',
+          icon: const Icon(Icons.sort),
+          initialValue: sortOrder,
+          onSelected: onSortOrderChanged,
+          itemBuilder: (context) {
+            return [
+              for (final order in DownloadTaskSortOrder.values)
+                CheckedPopupMenuItem<DownloadTaskSortOrder>(
+                  value: order,
+                  checked: order == sortOrder,
+                  child: Text(order.label),
+                ),
+            ];
+          },
+        ),
         IconButton(
           onPressed: onEnterSelection,
           icon: const Icon(Icons.checklist_rtl),
@@ -418,6 +600,7 @@ class _DownloadTaskItem extends StatelessWidget {
   final ComicDownloadTask task;
   final bool isSelecting;
   final bool isSelected;
+  final DownloadStorage? storage;
   final VoidCallback onTap;
   final Future<void> Function(String, ComicDownloadTask) onItemSelected;
   final ContextMenu contextMenu;
@@ -427,6 +610,7 @@ class _DownloadTaskItem extends StatelessWidget {
     required this.task,
     required this.isSelecting,
     required this.isSelected,
+    required this.storage,
     required this.onTap,
     required this.onItemSelected,
     required this.contextMenu,
@@ -435,6 +619,9 @@ class _DownloadTaskItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final image = task.comic.image;
+    final isImported = task.source == DownloadTaskSource.import;
+    final cover = task.comic.cover;
     return ContextMenuRegion(
       key: ValueKey(task.comic.id),
       contextMenu: contextMenu,
@@ -457,12 +644,15 @@ class _DownloadTaskItem extends StatelessWidget {
             children: [
               AspectRatio(
                 aspectRatio: 90 / 130,
-                child: UiImage(
-                  url: task.comic.cover,
-                  cacheWidth: 180,
-                  shape: .rectangle,
-                  borderRadius: BorderRadius.circular(12),
-                ),
+                child: isImported
+                    ? _StoredCoverImage(storage: storage, relativePath: cover)
+                    : UiImage(
+                        url: image?.url ?? task.comic.cover,
+                        cacheKey: image?.cacheKey,
+                        cacheWidth: 180,
+                        shape: .rectangle,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -509,8 +699,7 @@ class _DownloadTaskItem extends StatelessWidget {
                           '${task.completed} / ${task.total}',
                           style: context.textTheme.bodySmall,
                         ),
-                        if (downloadSpeed > 0 &&
-                            task.status == DownloadTaskStatus.downloading)
+                        if (task.status == DownloadTaskStatus.downloading)
                           Text(
                             _formatSpeed(downloadSpeed),
                             style: context.textTheme.bodySmall,
@@ -531,6 +720,67 @@ class _DownloadTaskItem extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _LocalCoverImage extends StatelessWidget {
+  const _LocalCoverImage({required this.path});
+
+  final String? path;
+
+  @override
+  Widget build(BuildContext context) {
+    final coverPath = path;
+    if (coverPath == null || coverPath.isEmpty) {
+      return _placeholder(context);
+    }
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: Image.file(
+        File(coverPath),
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => _placeholder(context),
+      ),
+    );
+  }
+
+  Widget _placeholder(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: ColoredBox(
+        color: context.colorScheme.surfaceContainerHigh,
+        child: const Center(child: Icon(Icons.broken_image)),
+      ),
+    );
+  }
+}
+
+class _StoredCoverImage extends StatelessWidget {
+  const _StoredCoverImage({required this.storage, required this.relativePath});
+
+  final DownloadStorage? storage;
+  final String relativePath;
+  static final Map<String, Future<String?>> _materializedCovers = {};
+
+  @override
+  Widget build(BuildContext context) {
+    final currentStorage = storage;
+    if (currentStorage == null || relativePath.isEmpty) {
+      return const _LocalCoverImage(path: null);
+    }
+
+    final localPath = currentStorage.absoluteFilePath(relativePath);
+    if (localPath != null) return _LocalCoverImage(path: localPath);
+
+    final cacheKey = '${currentStorage.androidTreeUri}|$relativePath';
+    return FutureBuilder<String?>(
+      future: _materializedCovers.putIfAbsent(
+        cacheKey,
+        () => currentStorage.materializeFile(relativePath),
+      ),
+      builder: (_, snapshot) => _LocalCoverImage(path: snapshot.data),
     );
   }
 }

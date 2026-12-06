@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:haka_comic/config/app_config.dart';
 import 'package:haka_comic/network/utils.dart';
@@ -62,15 +64,43 @@ class ImageDetail {
 
   Map<String, dynamic> toJson() => _$ImageDetailToJson(this);
 
+  /// 宽松解析：接受 null / ImageDetail / JSON 字符串 / Map，解析失败返回 null。
+  static ImageDetail? tryParse(Object? value) {
+    if (value == null) return null;
+    if (value is ImageDetail) return value;
+
+    final decoded = value is String ? jsonDecode(value) : value;
+    if (decoded is Map<String, dynamic>) {
+      return ImageDetail.fromJson(decoded);
+    }
+    if (decoded is Map) {
+      return ImageDetail.fromJson(Map<String, dynamic>.from(decoded));
+    }
+
+    return null;
+  }
+
+  String normalizeUrl(String url) {
+    final uri = Uri.parse(url);
+
+    final normalizedPath = uri.path.replaceAll(RegExp(r'/+'), '/');
+
+    return uri.replace(path: normalizedPath).toString();
+  }
+
   // 直连
-  String get directUrl => fileServer.contains('static')
-      ? '$fileServer$path'
-      : '$fileServer/static/$path';
+  String get directUrl => normalizeUrl(
+    fileServer.contains('static')
+        ? '$fileServer/$path'
+        : '$fileServer/static/$path',
+  );
 
   // web代理
   String get proxyUrl => directUrl.replaceFirst('picacomic', 'go2778');
 
   String get url => AppConf().api == Api.picacomic ? directUrl : proxyUrl;
+
+  String get cacheKey => path;
 
   String getIsolateDownloadUrl(Api api) {
     return api == Api.picacomic ? directUrl : proxyUrl;
@@ -125,17 +155,14 @@ class CategoriesResponse {
 
 // 漫画排序方式
 enum ComicSortType {
-  /// 新到旧
-  dd,
+  dd('新到旧'),
+  da('旧到新'),
+  ld('最多喜欢'),
+  vd('最多观看');
 
-  /// 旧到新
-  da,
+  final String title;
 
-  /// 最多喜欢
-  ld,
-
-  /// 最多观看
-  vd,
+  const ComicSortType(this.title);
 }
 
 class ComicsPayload {
@@ -737,13 +764,20 @@ class SearchPayload {
 
   final ComicSortType sort;
 
-  SearchPayload({
+  final Set<String> categories;
+
+  const SearchPayload({
     required this.keyword,
     required this.page,
     required this.sort,
+    this.categories = const {},
   });
 
-  Map<String, dynamic> toJson() => {'keyword': keyword, 'sort': sort.name};
+  Map<String, dynamic> toJson() => {
+    'keyword': keyword,
+    'sort': sort.name,
+    if (categories.isNotEmpty) 'categories': categories.toList(),
+  };
 }
 
 @JsonSerializable()
@@ -870,10 +904,13 @@ class ExtraRecommendComic {
 
   final String pic;
 
+  final String cacheKey;
+
   ExtraRecommendComic({
     required this.id,
     required this.title,
     required this.pic,
+    required this.cacheKey,
   });
 
   factory ExtraRecommendComic.fromJson(Map<String, dynamic> json) =>
@@ -881,13 +918,56 @@ class ExtraRecommendComic {
         id: json['id'],
         title: json['title'],
         pic: json['pic'],
+        cacheKey: json['cacheKey'],
       );
 
-  Map<String, dynamic> toJson() => {'id': id, 'title': title, 'pic': pic};
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'pic': pic,
+    'cacheKey': cacheKey,
+  };
+}
 
-  String get url => AppConf().api == Api.picacomic
-      ? pic
-      : pic.replaceFirst('picacomic', 'go2778');
+class ExtraRecommendComicIdsResponse {
+  final int code;
+
+  final List<String> recommendations;
+
+  final int count;
+
+  const ExtraRecommendComicIdsResponse({
+    required this.code,
+    required this.recommendations,
+    required this.count,
+  });
+
+  factory ExtraRecommendComicIdsResponse.fromJson(Map<String, dynamic> json) {
+    final recommendations =
+        (json['recommendations'] as List<dynamic>? ?? const [])
+            .map((id) => id.toString())
+            .toList();
+
+    return ExtraRecommendComicIdsResponse(
+      code: _intFromJson(json['code']),
+      recommendations: recommendations,
+      count: json['count'] == null
+          ? recommendations.length
+          : _intFromJson(json['count']),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'code': code,
+    'recommendations': recommendations,
+    'count': count,
+  };
+
+  static int _intFromJson(dynamic value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return int.parse(value.toString());
+  }
 }
 
 class FetchChapterImagesPayload {
@@ -899,6 +979,7 @@ class FetchChapterImagesPayload {
 
 abstract class ImageBase {
   String get url;
+  String? get cacheKey;
   String? get id;
   String get uid;
 }
@@ -912,6 +993,9 @@ class LocalImage extends ImageBase {
 
   @override
   final String url;
+
+  @override
+  String? get cacheKey => null;
 
   LocalImage({required this.uid, required this.id, required this.url});
 }
@@ -936,6 +1020,9 @@ class ChapterImage extends ImageBase {
 
   @override
   String get url => media.url;
+
+  @override
+  String get cacheKey => media.cacheKey;
 }
 
 @JsonSerializable()
@@ -1455,4 +1542,23 @@ abstract class ComicBase {
   int? get totalViews;
   int? get totalLikes;
   int get likesCount;
+}
+
+class ReadTrackPayload {
+  final String fromId;
+  final String toId;
+
+  const ReadTrackPayload({required this.fromId, required this.toId});
+
+  Map<String, dynamic> toJson() => {'from_id': fromId, 'to_id': toId};
+}
+
+class ExtraRecommendComicPayload {
+  final String id;
+
+  final int limit;
+
+  const ExtraRecommendComicPayload({required this.id, this.limit = 10});
+
+  Map<String, dynamic> toJson() => {'id': id, 'limit': limit};
 }
