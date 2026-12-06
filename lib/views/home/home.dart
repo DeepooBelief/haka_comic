@@ -49,7 +49,10 @@ class _HomeState extends State<Home> {
               index: _selectedIndex,
               children: [
                 const Categories(),
-                PersonalizedRecommendation(refreshSignal: _recRefreshSignal),
+                PersonalizedRecommendation(
+                  active: _selectedIndex == 1,
+                  refreshSignal: _recRefreshSignal,
+                ),
                 const Mine(),
               ],
             ),

@@ -77,7 +77,7 @@ class _RecommendationSettingsSheetState
             _SectionLabel(
               label: '时效衰减',
               value: '${_halfLife.round()} 天',
-              tooltip: '近 N 天内阅读的作品权重衰减到 50%。数值越小越偏向近期阅读，越大则历史记录影响更持久。',
+              tooltip: '每经过设定的天数，阅读记录的影响减半。数值越小，近期阅读对推荐的影响越大。',
             ),
             Slider(
               min: 7,
@@ -100,7 +100,7 @@ class _RecommendationSettingsSheetState
             _SectionLabel(
               label: '探索比例',
               value: '${(_serendipity * 100).round()}%',
-              tooltip: '推荐列表中随机插入"相邻兴趣"内容的比例，用于发现你可能感兴趣的新领域。',
+              tooltip: '相邻兴趣和全站作品在个性化推荐中的目标占比。候选不足时，其他符合条件的作品会补位。',
             ),
             Slider(
               min: 0,
@@ -108,9 +108,8 @@ class _RecommendationSettingsSheetState
               divisions: 8,
               value: _serendipity,
               label: '${(_serendipity * 100).round()}%',
-              onChanged: (v) => setState(
-                () => _serendipity = (v * 20).round() / 20,
-              ),
+              onChanged: (v) =>
+                  setState(() => _serendipity = (v * 20).round() / 20),
             ),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -133,9 +132,8 @@ class _RecommendationSettingsSheetState
               divisions: 6,
               value: _authorWeight,
               label: '×${_authorWeight.toStringAsFixed(1)}',
-              onChanged: (v) => setState(
-                () => _authorWeight = (v * 2).round() / 2,
-              ),
+              onChanged: (v) =>
+                  setState(() => _authorWeight = (v * 2).round() / 2),
             ),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,

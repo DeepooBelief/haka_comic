@@ -1,12 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:haka_comic/network/models.dart';
+import 'package:haka_comic/providers/block_provider.dart';
 import 'package:haka_comic/utils/extension.dart';
 import 'package:haka_comic/views/comics/common_tmi_list.dart';
 import 'package:haka_comic/views/recommendation/recommendation_engine.dart';
+import 'package:provider/provider.dart';
 
 class PersonalizedRecommendation extends StatefulWidget {
-  const PersonalizedRecommendation({super.key, this.refreshSignal});
+  const PersonalizedRecommendation({
+    super.key,
+    this.active = true,
+    this.refreshSignal,
+  });
 
+  final bool active;
   final ValueNotifier<int>? refreshSignal;
 
   @override
@@ -16,13 +23,24 @@ class PersonalizedRecommendation extends StatefulWidget {
 
 class _PersonalizedRecommendationState
     extends State<PersonalizedRecommendation> {
-  late Future<List<Doc>> _future;
+  final _engine = RecommendationEngine();
+  Future<List<Doc>>? _future;
 
   @override
   void initState() {
     super.initState();
-    _future = RecommendationEngine().compute();
+    if (widget.active) _future = _compute();
     widget.refreshSignal?.addListener(_refresh);
+  }
+
+  @override
+  void didUpdateWidget(PersonalizedRecommendation oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.refreshSignal != oldWidget.refreshSignal) {
+      oldWidget.refreshSignal?.removeListener(_refresh);
+      widget.refreshSignal?.addListener(_refresh);
+    }
+    if (widget.active) _future ??= _compute();
   }
 
   @override
@@ -31,18 +49,27 @@ class _PersonalizedRecommendationState
     super.dispose();
   }
 
-  void _refresh() {
-    setState(() {
-      _future = RecommendationEngine().compute();
-    });
+  Future<List<Doc>> _compute() =>
+      _engine.compute(allowsComic: context.read<BlockProvider>().allowsComic);
+
+  Future<void> _refresh() async {
+    final future = _compute();
+    setState(() => _future = future);
+    try {
+      await future;
+    } catch (_) {
+      // The FutureBuilder displays the failure and provides a retry action.
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_future == null) return const SizedBox.shrink();
     return FutureBuilder<List<Doc>>(
       future: _future,
       builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
+        if (snapshot.connectionState != ConnectionState.done &&
+            !snapshot.hasData) {
           return const Center(child: CircularProgressIndicator());
         }
 
@@ -63,7 +90,7 @@ class _PersonalizedRecommendationState
           );
         }
 
-        final docs = snapshot.data ?? [];
+        final docs = context.filtered(snapshot.data ?? const <Doc>[]);
 
         if (docs.isEmpty) {
           return Center(
@@ -76,7 +103,7 @@ class _PersonalizedRecommendationState
                   color: context.colorScheme.outline,
                 ),
                 const SizedBox(height: 12),
-                const Text('暂无推荐，多读几本后再来看看'),
+                const Text('暂无符合条件的推荐'),
                 const SizedBox(height: 8),
                 TextButton.icon(
                   onPressed: _refresh,
@@ -89,10 +116,8 @@ class _PersonalizedRecommendationState
         }
 
         return RefreshIndicator(
-          onRefresh: () async => _refresh(),
-          child: CommonTMIList(
-            comics: docs,
-          ),
+          onRefresh: _refresh,
+          child: CommonTMIList(comics: docs),
         );
       },
     );

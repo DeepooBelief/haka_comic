@@ -50,14 +50,13 @@ class BlockProvider extends ChangeNotifier {
   }
 
   /// 过滤屏蔽的tag、关键词、分类
-  List<K> filterBlockedWords<K extends ComicBase>(List<K> list) {
-    return list.where((comic) {
-      if (comic.tags.any(blockedTags.contains)) return false;
-      if (comic.categories.any(AppConf().blacklist.contains)) return false;
-      if (blockedWords.any((word) => comic.title.contains(word))) return false;
-      return true;
-    }).toList();
-  }
+  bool allowsComic(ComicBase comic) =>
+      !comic.tags.any(blockedTags.contains) &&
+      !comic.categories.any(AppConf().blacklist.contains) &&
+      !blockedWords.any(comic.title.contains);
+
+  List<K> filterBlockedWords<K extends ComicBase>(List<K> list) =>
+      list.where(allowsComic).toList();
 }
 
 extension BuildContextExt on BuildContext {
