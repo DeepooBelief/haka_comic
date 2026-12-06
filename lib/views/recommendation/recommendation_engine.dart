@@ -30,26 +30,22 @@ class RecommendationEngine {
     required bool Function(Doc) allowsComic,
     required List<RecommendationFeedback> feedback,
   }) async {
-    final (history, progress, favorites) = await (
+    final config = AppConf();
+    final (history, progress, favorites, likes) = await (
       HistoryHelper().queryAllForScoring(),
       ReadRecordHelper().queryAllPageNos(),
       _loadFavorites(),
+      HistoryHelper().queryRecommendationLikes(config.email),
     ).wait;
     final dismissed = feedback.map((item) => item.id).toSet();
-    final config = AppConf();
+    bool allowsPreference(Doc comic) =>
+        !dismissed.contains(comic.uid) && allowsComic(comic);
     final discoveryRatio = config.recSerendipity.clamp(0.0, 0.4);
     final ranker = RecommendationRanker(
-      history: history
-          .where(
-            (comic) => !dismissed.contains(comic.uid) && allowsComic(comic),
-          )
-          .toList(),
+      history: history.where(allowsPreference).toList(),
       progress: progress,
-      favorites: favorites
-          .where(
-            (comic) => !dismissed.contains(comic.uid) && allowsComic(comic),
-          )
-          .toList(),
+      favorites: favorites.where(allowsPreference).toList(),
+      likes: likes.where(allowsPreference),
       now: DateTime.now(),
       halfLifeDays: config.recHalfLife,
       authorWeight: config.recAuthorWeight,
@@ -59,6 +55,7 @@ class RecommendationEngine {
       ...history.map((comic) => comic.uid),
       ...progress.keys,
       ...favorites.map((comic) => comic.uid),
+      ...likes.map((comic) => comic.uid),
       ...dismissed,
     };
     bool eligible(Doc comic) =>
@@ -108,7 +105,7 @@ class RecommendationEngine {
       var available = availableSources(failures);
       if (_pending.length >= _batchSize) {
         if (round > 0 || _pending.length >= 2 * _batchSize) break;
-        // A new reading or favorite signal can bring in fresh candidates
+        // A new taste signal can bring in fresh candidates
         // before the current buffer is exhausted.
         available = available
             .where((source) {

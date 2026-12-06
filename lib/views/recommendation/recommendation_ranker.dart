@@ -13,6 +13,7 @@ class RecommendationRanker {
     required DateTime now,
     required double halfLifeDays,
     required double authorWeight,
+    Iterable<Doc> likes = const [],
     Iterable<RecommendationFeedback> feedback = const [],
   }) : _authorWeight = authorWeight.clamp(1.0, 4.0) {
     final today = now.toUtc();
@@ -33,6 +34,12 @@ class RecommendationRanker {
     }
     for (final comic in favorites) {
       _learn(comic, 1.5);
+    }
+    final favoriteIds = favorites.map((comic) => comic.uid).toSet();
+    for (final comic in likes) {
+      if (favoriteIds.contains(comic.uid)) continue;
+      _tags.learn(comic.tags, 1.25);
+      _categories.learn(comic.categories, 1.25);
     }
     for (final item in feedback) {
       final days = max(0, today.difference(item.dismissedAt).inDays);

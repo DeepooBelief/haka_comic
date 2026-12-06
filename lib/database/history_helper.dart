@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:haka_comic/database/utils.dart';
 import 'package:haka_comic/network/models.dart';
+import 'package:haka_comic/utils/log.dart';
 import 'package:sqlite_async/sqlite_async.dart';
 
 const _historyPageSize = 20;
@@ -77,6 +80,19 @@ final migrations = SqliteMigrations()
       await tx.execute('''
           CREATE INDEX IF NOT EXISTS idx_history_updated_at_cid 
           ON history(updated_at DESC, cid DESC);
+        ''');
+    }),
+  )
+  ..add(
+    SqliteMigration(4, (tx) async {
+      await tx.execute('''
+        CREATE TABLE IF NOT EXISTS recommendation_likes (
+          account TEXT NOT NULL,
+          cid TEXT NOT NULL,
+          comic_json TEXT,
+          observed_at INTEGER NOT NULL,
+          PRIMARY KEY (account, cid)
+        )
         ''');
     }),
   );
@@ -239,6 +255,93 @@ class HistoryHelper with ChangeNotifier, DbBackupMixin {
     );
     return result.map(_toHistoryDoc).toList();
   }
+
+  Future<void> syncRecommendationLike(
+    Comic comic, {
+    required String email,
+    required bool liked,
+    DateTime? detailRequestedAt,
+  }) async {
+    final account = _recommendationAccount(email);
+    // Ignore a detail response that started before a confirmed toggle.
+    final observedAt =
+        (detailRequestedAt ?? DateTime.now()).microsecondsSinceEpoch;
+    try {
+      if (!liked && detailRequestedAt != null) {
+        await db.execute(
+          '''
+          UPDATE recommendation_likes
+          SET comic_json = NULL, observed_at = ?
+          WHERE account = ? AND cid = ? AND observed_at <= ?
+          ''',
+          [observedAt, account, comic.id, observedAt],
+        );
+        return;
+      }
+      final doc = liked
+          ? Doc(
+              uid: comic.id,
+              title: comic.title,
+              author: comic.author ?? '',
+              categories: comic.categories,
+              epsCount: comic.epsCount,
+              finished: comic.finished,
+              likesCount: comic.likesCount,
+              pagesCount: comic.pagesCount,
+              thumb: comic.thumb,
+              totalLikes: comic.totalLikes,
+              totalViews: comic.totalViews,
+              tags: comic.tags,
+            )
+          : null;
+      await db.execute(
+        '''
+        INSERT INTO recommendation_likes (account, cid, comic_json, observed_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(account, cid) DO UPDATE SET
+          comic_json = excluded.comic_json, observed_at = excluded.observed_at
+        WHERE excluded.observed_at >= recommendation_likes.observed_at
+        ''',
+        [
+          account,
+          comic.id,
+          doc == null ? null : jsonEncode(doc.toJson()),
+          observedAt,
+        ],
+      );
+    } catch (error, stack) {
+      Log.e(
+        'Store recommendation like failed',
+        error: error,
+        stackTrace: stack,
+      );
+    }
+  }
+
+  Future<List<Doc>> queryRecommendationLikes(String email) async {
+    try {
+      final rows = await db.getAll(
+        'SELECT comic_json FROM recommendation_likes WHERE account = ? AND comic_json IS NOT NULL ORDER BY observed_at, cid',
+        [_recommendationAccount(email)],
+      );
+      return [
+        for (final row in rows)
+          Doc.fromJson(
+            jsonDecode(row['comic_json'] as String) as Map<String, dynamic>,
+          ),
+      ];
+    } catch (error, stack) {
+      Log.e(
+        'Read recommendation likes failed',
+        error: error,
+        stackTrace: stack,
+      );
+      return [];
+    }
+  }
+
+  static String _recommendationAccount(String email) =>
+      sha256.convert(utf8.encode(email.trim().toLowerCase())).toString();
 
   Future<String?> getFirstId() async {
     final row = await db.get('''

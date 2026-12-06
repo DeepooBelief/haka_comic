@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:haka_comic/config/app_config.dart';
 import 'package:haka_comic/database/history_helper.dart';
 import 'package:haka_comic/database/read_record_helper.dart';
 import 'package:haka_comic/network/http.dart';
@@ -38,7 +39,7 @@ class _ComicDetailsState extends State<ComicDetails> with RequestMixin {
   final _hisHelper = HistoryHelper();
 
   /// 漫画详情
-  late final handler = fetchComicDetails.useRequest(
+  late final handler = _fetchDetails.useRequest(
     defaultParams: widget.id,
     onSuccess: (data, _) {
       Log.i('Fetch comic details', data);
@@ -48,6 +49,20 @@ class _ComicDetailsState extends State<ComicDetails> with RequestMixin {
       Log.e('Fetch comic details error', error: e);
     },
   );
+
+  Future<ComicDetailsResponse> _fetchDetails(String id) async {
+    final email = AppConf().email;
+    final requestedAt = DateTime.now();
+    final response = await fetchComicDetails(id);
+    final comic = response.comic;
+    await _hisHelper.syncRecommendationLike(
+      comic,
+      email: email,
+      liked: comic.isLiked,
+      detailRequestedAt: requestedAt,
+    );
+    return response;
+  }
 
   /// 漫画章节
   late final chaptersHandler = fetchChapters.useRequest(

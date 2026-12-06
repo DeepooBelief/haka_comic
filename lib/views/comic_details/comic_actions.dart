@@ -49,7 +49,7 @@ class ComicActionBar extends StatelessWidget {
                 ),
               ),
           ],
-          LikedAction(isLiked: data.isLiked, id: comicId),
+          LikedAction(key: ValueKey(data.id), comic: data),
           CollectAction(isFavorite: data.isFavourite, id: comicId),
           ActionChip(
             avatar: const Icon(Icons.comment),

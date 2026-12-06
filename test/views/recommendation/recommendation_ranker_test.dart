@@ -159,12 +159,45 @@ void main() {
     );
     expect(followUp.first.uid, 'fresh');
   });
+
+  test('personal likes promote matching tags and categories', () {
+    final liked = _comic(
+      'liked',
+      tag: 'mystery',
+      category: 'detective',
+      author: 'writer',
+    );
+    final candidates = [
+      (comic: _comic('a-same-author', author: 'writer'), discovery: false),
+      (comic: _comic('b-same-tag', tag: 'Mystery'), discovery: false),
+      (
+        comic: _comic('c-same-category', category: 'Detective'),
+        discovery: false,
+      ),
+    ];
+    final ranker = _ranker(likes: [liked]);
+    expect(ranker.tags, ['mystery']);
+    expect(ranker.categories, ['detective']);
+    expect(ranker.authors, <String>[]);
+    expect(
+      ranker
+          .rank(candidates, limit: 3, discoveryRatio: 0)
+          .map((comic) => comic.uid)
+          .toList(),
+      ['b-same-tag', 'c-same-category', 'a-same-author'],
+    );
+    expect(
+      _ranker().rank(candidates, limit: 1, discoveryRatio: 0).single.uid,
+      'a-same-author',
+    );
+  });
 }
 
 RecommendationRanker _ranker({
   List<HistoryDoc> history = const [],
   Map<String, ({int chapterNo, int pageNo})> progress = const {},
   List<HistoryDoc> favorites = const [],
+  List<Doc> likes = const [],
   List<RecommendationFeedback> feedback = const [],
   double halfLifeDays = 30,
 }) => RecommendationRanker(
@@ -174,6 +207,7 @@ RecommendationRanker _ranker({
   now: DateTime.utc(2026, 1, 31, 12),
   halfLifeDays: halfLifeDays,
   authorWeight: 2,
+  likes: likes,
   feedback: feedback,
 );
 
@@ -207,16 +241,17 @@ HistoryDoc _history(
   createdAt: updatedAt,
 );
 
-Doc _comic(String uid, {String? tag, String author = ''}) => Doc(
-  uid: uid,
-  title: uid,
-  author: author,
-  categories: const [],
-  tags: tag == null ? const [] : [tag],
-  epsCount: 1,
-  finished: true,
-  likesCount: 0,
-  pagesCount: 20,
-  thumb: _cover,
-  totalViews: 0,
-);
+Doc _comic(String uid, {String? tag, String? category, String author = ''}) =>
+    Doc(
+      uid: uid,
+      title: uid,
+      author: author,
+      categories: category == null ? const [] : [category],
+      tags: tag == null ? const [] : [tag],
+      epsCount: 1,
+      finished: true,
+      likesCount: 0,
+      pagesCount: 20,
+      thumb: _cover,
+      totalViews: 0,
+    );
