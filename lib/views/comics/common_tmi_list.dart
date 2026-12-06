@@ -20,6 +20,7 @@ class CommonTMIList extends StatelessWidget {
     this.enableDefaultGestures = true,
     this.selectedCids,
     this.onItemLongPress,
+    this.onItemMenuRequested,
   });
 
   final List<ComicBase> comics;
@@ -40,6 +41,7 @@ class CommonTMIList extends StatelessWidget {
   final Set<String>? selectedCids;
 
   final void Function(ComicBase)? onItemLongPress;
+  final void Function(ComicBase, Offset globalPosition)? onItemMenuRequested;
 
   bool get isSimpleMode => AppConf().comicBlockMode == ComicBlockMode.simple;
 
@@ -56,6 +58,8 @@ class CommonTMIList extends StatelessWidget {
         final key = ValueKey(item.uid);
         final isSelected = selectedCids?.contains(item.uid) ?? false;
         final isSelecting = selectedCids != null;
+        final requestMenu = onItemMenuRequested;
+        final handlesGestures = onItemLongPress != null || requestMenu != null;
         final void Function(dynamic, ComicBase)? itemSelected = isSelecting
             ? (_, _) => onItemSelected?.call(null, item)
             : onItemSelected;
@@ -65,7 +69,7 @@ class CommonTMIList extends StatelessWidget {
                 doc: item,
                 key: key,
                 onItemSelected: itemSelected,
-                enableDefaultGestures: onItemLongPress == null ? enableDefaultGestures : false,
+                enableDefaultGestures: enableDefaultGestures && !handlesGestures,
                 contextMenu: contextMenu,
                 isSelected: isSelected,
                 isSelecting: isSelecting,
@@ -74,11 +78,22 @@ class CommonTMIList extends StatelessWidget {
                 doc: item,
                 key: key,
                 onItemSelected: itemSelected,
-                enableDefaultGestures: onItemLongPress == null ? enableDefaultGestures : false,
+                enableDefaultGestures: enableDefaultGestures && !handlesGestures,
                 contextMenu: contextMenu,
                 isSelected: isSelected,
                 isSelecting: isSelecting,
               );
+
+        if (requestMenu != null) {
+          return GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onLongPressStart: (details) =>
+                requestMenu(item, details.globalPosition),
+            onSecondaryTapUp: (details) =>
+                requestMenu(item, details.globalPosition),
+            child: child,
+          );
+        }
 
         if (onItemLongPress != null) {
           child = GestureDetector(

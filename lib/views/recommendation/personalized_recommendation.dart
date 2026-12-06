@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_context_menu/flutter_context_menu.dart';
 import 'package:haka_comic/network/models.dart';
 import 'package:haka_comic/providers/block_provider.dart';
 import 'package:haka_comic/utils/log.dart';
@@ -9,6 +8,39 @@ import 'package:haka_comic/views/comics/common_tmi_list.dart';
 import 'package:haka_comic/views/recommendation/recommendation_engine.dart';
 import 'package:haka_comic/views/recommendation/recommendation_feedback.dart';
 import 'package:provider/provider.dart';
+
+Future<bool> showRecommendationFeedbackMenu(
+  BuildContext context,
+  Offset globalPosition,
+) async {
+  final overlay = Navigator.of(context).overlay?.context.findRenderObject();
+  if (overlay is! RenderBox || !overlay.hasSize) return false;
+  final colors = Theme.of(context).colorScheme;
+  final selected = await showMenu<bool>(
+    context: context,
+    position: RelativeRect.fromSize(
+      overlay.globalToLocal(globalPosition) & Size.zero,
+      overlay.size,
+    ),
+    color: colors.surface,
+    items: [
+      PopupMenuItem(
+        value: true,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.thumb_down_outlined, color: colors.onSurface),
+            const SizedBox(width: 12),
+            Flexible(
+              child: Text('不感兴趣', style: TextStyle(color: colors.onSurface)),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+  return selected == true;
+}
 
 class PersonalizedRecommendation extends StatefulWidget {
   const PersonalizedRecommendation({
@@ -37,16 +69,6 @@ class _PersonalizedRecommendationState
   var _hasMore = true;
   var _autoLoad = false;
   var _failed = false;
-
-  final _menu = ContextMenu(
-    entries: [
-      MenuItem(
-        label: const Text('不感兴趣'),
-        icon: const Icon(Icons.thumb_down_outlined),
-        value: 'dismiss',
-      ),
-    ],
-  );
 
   @override
   void initState() {
@@ -146,8 +168,15 @@ class _PersonalizedRecommendationState
         });
   }
 
-  void _onMenuSelected(dynamic action, ComicBase item) {
-    if (action != 'dismiss') return;
+  Future<void> _showFeedbackMenu(ComicBase item, Offset globalPosition) async {
+    final selected = await showRecommendationFeedbackMenu(
+      context,
+      globalPosition,
+    );
+    if (mounted && widget.active && selected) _dismiss(item);
+  }
+
+  void _dismiss(ComicBase item) {
     final index = _comics.indexWhere((comic) => comic.uid == item.uid);
     if (index < 0) return;
     final engine = _engine;
@@ -227,8 +256,7 @@ class _PersonalizedRecommendationState
         comics: comics,
         controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
-        contextMenu: _menu,
-        onItemSelected: _onMenuSelected,
+        onItemMenuRequested: _showFeedbackMenu,
         footerBuilder: (_) => _footer(comics.isEmpty),
       ),
     );
