@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:haka_comic/network/models.dart';
+import 'package:haka_comic/views/recommendation/recommendation_feedback.dart';
 
 typedef RecommendationCandidate = ({Doc comic, bool discovery});
 
@@ -12,6 +13,7 @@ class RecommendationRanker {
     required DateTime now,
     required double halfLifeDays,
     required double authorWeight,
+    Iterable<RecommendationFeedback> feedback = const [],
   }) : _authorWeight = authorWeight.clamp(1.0, 4.0) {
     final today = now.toUtc();
     final halfLife = halfLifeDays.clamp(1.0, 365.0);
@@ -32,6 +34,13 @@ class RecommendationRanker {
     for (final comic in favorites) {
       _learn(comic, 1.5);
     }
+    for (final item in feedback) {
+      final days = max(0, today.difference(item.dismissedAt).inDays);
+      final weight = pow(0.5, days / 45).toDouble();
+      _dismissedTags.learn(item.tags, weight);
+      _dismissedCategories.learn(item.categories, weight);
+      _dismissedAuthors.learn([item.author], weight);
+    }
   }
 
   static final _sqliteDate = RegExp(
@@ -41,12 +50,15 @@ class RecommendationRanker {
   final _tags = _Interests();
   final _categories = _Interests();
   final _authors = _Interests();
+  final _dismissedTags = _Interests();
+  final _dismissedCategories = _Interests();
+  final _dismissedAuthors = _Interests();
 
-  List<String> get tags => _tags.terms;
-  List<String> get categories => _categories.terms;
-  List<String> get authors => _authors.terms;
+  List<String> get tags => _tags.terms(_dismissedTags);
+  List<String> get categories => _categories.terms(_dismissedCategories);
+  List<String> get authors => _authors.terms(_dismissedAuthors);
   bool get hasInterests =>
-      _tags.hasEvidence || _categories.hasEvidence || _authors.hasEvidence;
+      tags.isNotEmpty || categories.isNotEmpty || authors.isNotEmpty;
 
   static DateTime? _parseHistoryDate(String raw) =>
       DateTime.tryParse(_sqliteDate.hasMatch(raw) ? '${raw}Z' : raw);
@@ -83,6 +95,8 @@ class RecommendationRanker {
     Iterable<RecommendationCandidate> candidates, {
     required int limit,
     required double discoveryRatio,
+    List<Doc> previous = const [],
+    int offset = 0,
   }) {
     final ratio = discoveryRatio.clamp(0.0, 1.0);
     final remaining = <_RankedComic>[
@@ -93,19 +107,28 @@ class RecommendationRanker {
               0.56 * _tags.match(candidate.comic.tags) +
               0.28 * _categories.match(candidate.comic.categories) +
               0.16 * _authorWeight * _authors.match([candidate.comic.author]) +
-              0.12 * _quality(candidate.comic),
+              0.12 * _quality(candidate.comic) -
+              0.42 * _dismissedTags.match(candidate.comic.tags) -
+              0.18 * _dismissedCategories.match(candidate.comic.categories) -
+              0.20 * _dismissedAuthors.match([candidate.comic.author]),
         ),
     ];
     final selected = <_RankedComic>[];
+    final recent = [
+      for (final comic in previous.skip(max(0, previous.length - 6)))
+        _RankedComic((comic: comic, discovery: false), score: 0),
+    ];
     while (selected.length < limit && remaining.isNotEmpty) {
-      final position = selected.length;
+      final position = offset + selected.length;
       final discoverySlot =
           ((position + 1) * ratio).round() > (position * ratio).round();
-      final recent = selected.skip(max(0, selected.length - 6)).toList();
       final pick =
           _bestCandidate(remaining, recent, discoverySlot) ??
           _bestCandidate(remaining, recent, !discoverySlot)!;
-      selected.add(remaining.removeAt(pick));
+      final item = remaining.removeAt(pick);
+      selected.add(item);
+      recent.add(item);
+      if (recent.length > 6) recent.removeAt(0);
     }
     return [for (final item in selected) item.candidate.comic];
   }
@@ -154,12 +177,17 @@ class _Interests {
   static const _minimumQueryWeight = 0.08;
   final _entries = <String, ({String query, double weight})>{};
 
-  bool get hasEvidence =>
-      _entries.values.any((entry) => entry.weight >= _minimumQueryWeight);
-
-  List<String> get terms {
+  List<String> terms(_Interests dismissed) {
     final ranked =
-        _entries.values
+        _entries.entries
+            .map(
+              (entry) => (
+                query: entry.value.query,
+                weight:
+                    entry.value.weight -
+                    (dismissed._entries[entry.key]?.weight ?? 0) * 0.65,
+              ),
+            )
             .where((entry) => entry.weight >= _minimumQueryWeight)
             .toList()
           ..sort((a, b) {

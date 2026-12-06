@@ -13,6 +13,7 @@ class CommonTMIList extends StatelessWidget {
     required this.comics,
     this.pageSelectorBuilder,
     this.controller,
+    this.physics,
     this.footerBuilder,
     this.contextMenu,
     this.onItemSelected,
@@ -28,6 +29,7 @@ class CommonTMIList extends StatelessWidget {
   final Widget Function(BuildContext)? footerBuilder;
 
   final ScrollController? controller;
+  final ScrollPhysics? physics;
 
   final ContextMenu? contextMenu;
 
@@ -45,6 +47,7 @@ class CommonTMIList extends StatelessWidget {
   Widget build(BuildContext context) {
     return TMIList(
       controller: controller,
+      physics: physics,
       itemCount: comics.length,
       pageSelectorBuilder: pageSelectorBuilder,
       footerBuilder: footerBuilder,

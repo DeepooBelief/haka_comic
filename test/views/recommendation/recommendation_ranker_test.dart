@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:haka_comic/network/models.dart';
+import 'package:haka_comic/views/recommendation/recommendation_feedback.dart';
 import 'package:haka_comic/views/recommendation/recommendation_ranker.dart';
 
 void main() {
@@ -106,12 +107,65 @@ void main() {
       'regular-5',
     ]);
   });
+
+  test(
+    'recent dismissals downrank similar titles without hiding the genre',
+    () {
+      final ranker = _ranker(
+        favorites: [_history('saved', 'mystery')],
+        feedback: [
+          RecommendationFeedback.fromComic(
+            _comic('dismissed', tag: 'mystery', author: 'writer'),
+            DateTime.utc(2026, 1, 31, 12),
+          ),
+        ],
+      );
+      final results = ranker.rank(
+        [
+          (
+            comic: _comic('repeat', tag: 'Mystery', author: 'writer'),
+            discovery: false,
+          ),
+          (
+            comic: _comic('fresh', tag: 'mystery', author: 'another'),
+            discovery: false,
+          ),
+        ],
+        limit: 2,
+        discoveryRatio: 0,
+      );
+      expect(results.map((comic) => comic.uid).toList(), ['fresh', 'repeat']);
+    },
+  );
+
+  test('diversity considers the end of the previous batch', () {
+    final ranker = _ranker(
+      favorites: [_history('saved', 'mystery', author: 'writer')],
+    );
+    final followUp = ranker.rank(
+      [
+        (
+          comic: _comic('repeat', tag: 'mystery', author: 'writer'),
+          discovery: false,
+        ),
+        (
+          comic: _comic('fresh', tag: 'mystery', author: 'another'),
+          discovery: false,
+        ),
+      ],
+      limit: 2,
+      discoveryRatio: 0,
+      previous: [_comic('shown', tag: 'mystery', author: 'writer')],
+    );
+    expect(followUp.first.uid, 'fresh');
+  });
 }
 
 RecommendationRanker _ranker({
   List<HistoryDoc> history = const [],
   Map<String, ({int chapterNo, int pageNo})> progress = const {},
   List<HistoryDoc> favorites = const [],
+  List<RecommendationFeedback> feedback = const [],
   double halfLifeDays = 30,
 }) => RecommendationRanker(
   history: history,
@@ -120,6 +174,7 @@ RecommendationRanker _ranker({
   now: DateTime.utc(2026, 1, 31, 12),
   halfLifeDays: halfLifeDays,
   authorWeight: 2,
+  feedback: feedback,
 );
 
 final _cover = ImageDetail(

@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_context_menu/flutter_context_menu.dart';
 import 'package:haka_comic/network/models.dart';
 import 'package:haka_comic/providers/block_provider.dart';
-import 'package:haka_comic/utils/extension.dart';
+import 'package:haka_comic/utils/log.dart';
 import 'package:haka_comic/views/comics/common_tmi_list.dart';
 import 'package:haka_comic/views/recommendation/recommendation_engine.dart';
+import 'package:haka_comic/views/recommendation/recommendation_feedback.dart';
 import 'package:provider/provider.dart';
 
 class PersonalizedRecommendation extends StatefulWidget {
@@ -23,103 +27,210 @@ class PersonalizedRecommendation extends StatefulWidget {
 
 class _PersonalizedRecommendationState
     extends State<PersonalizedRecommendation> {
-  final _engine = RecommendationEngine();
-  Future<List<Doc>>? _future;
+  final _scroll = ScrollController();
+  var _engine = RecommendationEngine();
+  final _comics = <Doc>[];
+  late var _feedback = RecommendationFeedback.load();
+  Future<void> _persisted = Future.value();
+  var _started = false;
+  var _loading = false;
+  var _hasMore = true;
+  var _autoLoad = false;
+  var _failed = false;
+
+  final _menu = ContextMenu(
+    entries: [
+      MenuItem(
+        label: const Text('不感兴趣'),
+        icon: const Icon(Icons.thumb_down_outlined),
+        value: 'dismiss',
+      ),
+    ],
+  );
 
   @override
   void initState() {
     super.initState();
-    if (widget.active) _future = _compute();
-    widget.refreshSignal?.addListener(_refresh);
+    _scroll.addListener(_maybeLoadMore);
+    widget.refreshSignal?.addListener(_settingsChanged);
+    if (widget.active) unawaited(_load());
   }
 
   @override
   void didUpdateWidget(PersonalizedRecommendation oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.refreshSignal != oldWidget.refreshSignal) {
-      oldWidget.refreshSignal?.removeListener(_refresh);
-      widget.refreshSignal?.addListener(_refresh);
+      oldWidget.refreshSignal?.removeListener(_settingsChanged);
+      widget.refreshSignal?.addListener(_settingsChanged);
     }
-    if (widget.active) _future ??= _compute();
+    if (widget.active && !_started) unawaited(_load());
   }
 
   @override
   void dispose() {
-    widget.refreshSignal?.removeListener(_refresh);
+    widget.refreshSignal?.removeListener(_settingsChanged);
+    _scroll.dispose();
     super.dispose();
   }
 
-  Future<List<Doc>> _compute() =>
-      _engine.compute(allowsComic: context.read<BlockProvider>().allowsComic);
-
-  Future<void> _refresh() async {
-    final future = _compute();
-    setState(() => _future = future);
-    try {
-      await future;
-    } catch (_) {
-      // The FutureBuilder displays the failure and provides a retry action.
+  void _maybeLoadMore() {
+    if (mounted &&
+        widget.active &&
+        _autoLoad &&
+        _scroll.hasClients &&
+        _scroll.position.hasContentDimensions &&
+        _scroll.position.extentAfter < 600) {
+      unawaited(_load());
     }
+  }
+
+  void _checkScrollAfterLayout() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeLoadMore());
+  }
+
+  Future<void> _settingsChanged() async {
+    await _persisted;
+    if (!mounted) return;
+    _feedback = RecommendationFeedback.load();
+    await _load(restart: true);
+  }
+
+  Future<void> _load({bool restart = false}) async {
+    if (!restart && (_loading || !_hasMore)) return;
+    setState(() {
+      if (restart) {
+        _engine = RecommendationEngine();
+        _comics.clear();
+        _hasMore = true;
+      }
+      _started = true;
+      _loading = true;
+      _autoLoad = false;
+      _failed = false;
+    });
+    if (restart && _scroll.hasClients) _scroll.jumpTo(0);
+    final engine = _engine;
+    try {
+      final batch = await engine.nextBatch(
+        allowsComic: context.read<BlockProvider>().allowsComic,
+        feedback: _feedback.values.toList(),
+      );
+      if (!mounted || !identical(engine, _engine)) return;
+      setState(() {
+        _comics.addAll(
+          batch.comics.where((comic) => !_feedback.containsKey(comic.uid)),
+        );
+        _hasMore = batch.hasMore;
+        _autoLoad = batch.comics.isNotEmpty && batch.hasMore;
+        _loading = false;
+      });
+      if (_autoLoad) _checkScrollAfterLayout();
+    } catch (error, stack) {
+      if (!mounted || !identical(engine, _engine)) return;
+      Log.w('Load recommendation feed failed', error: error, stackTrace: stack);
+      setState(() {
+        _loading = false;
+        _failed = true;
+      });
+    }
+  }
+
+  void _saveFeedback() {
+    _persisted = RecommendationFeedback.save(_feedback.values)
+        .catchError((Object error, StackTrace stack) {
+          Log.e(
+            'Save recommendation feedback failed',
+            error: error,
+            stackTrace: stack,
+          );
+        });
+  }
+
+  void _onMenuSelected(dynamic action, ComicBase item) {
+    if (action != 'dismiss') return;
+    final index = _comics.indexWhere((comic) => comic.uid == item.uid);
+    if (index < 0) return;
+    final engine = _engine;
+    final comic = _comics[index];
+    setState(() {
+      _comics.removeAt(index);
+      _feedback[item.uid] = RecommendationFeedback.fromComic(
+        item,
+        DateTime.now(),
+      );
+      if (_feedback.length > RecommendationFeedback.maxEntries) {
+        _feedback.remove(_feedback.keys.first);
+      }
+    });
+    _saveFeedback();
+    _checkScrollAfterLayout();
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('已减少类似推荐'),
+          action: SnackBarAction(
+            label: '撤销',
+            onPressed: () {
+              if (!mounted) return;
+              setState(() {
+                _feedback.remove(item.uid);
+                if (identical(engine, _engine)) {
+                  _comics.insert(index.clamp(0, _comics.length), comic);
+                }
+              });
+              _saveFeedback();
+            },
+          ),
+        ),
+      );
+  }
+
+  Widget _footer(bool empty) {
+    final Widget content;
+    if (_loading) {
+      content = const Padding(
+        padding: EdgeInsets.all(16),
+        child: CircularProgressIndicator(),
+      );
+    } else if (_failed || _hasMore) {
+      content = TextButton(
+        onPressed: () => _load(),
+        child: Text(_failed ? '加载失败，点此重试' : '继续加载'),
+      );
+    } else if (empty) {
+      content = TextButton(
+        onPressed: () => _load(restart: true),
+        child: const Text('暂无符合条件的推荐，点此刷新'),
+      );
+    } else {
+      content = const Padding(
+        padding: EdgeInsets.all(16),
+        child: Text('暂时没有更多推荐'),
+      );
+    }
+    return empty
+        ? SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(child: content),
+          )
+        : SliverToBoxAdapter(child: Center(child: content));
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_future == null) return const SizedBox.shrink();
-    return FutureBuilder<List<Doc>>(
-      future: _future,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done &&
-            !snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
-        }
-
-        if (snapshot.hasError) {
-          return Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('加载失败: ${snapshot.error}'),
-                const SizedBox(height: 8),
-                TextButton.icon(
-                  onPressed: _refresh,
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('重试'),
-                ),
-              ],
-            ),
-          );
-        }
-
-        final docs = context.filtered(snapshot.data ?? const <Doc>[]);
-
-        if (docs.isEmpty) {
-          return Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.auto_awesome,
-                  size: 64,
-                  color: context.colorScheme.outline,
-                ),
-                const SizedBox(height: 12),
-                const Text('暂无符合条件的推荐'),
-                const SizedBox(height: 8),
-                TextButton.icon(
-                  onPressed: _refresh,
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('刷新'),
-                ),
-              ],
-            ),
-          );
-        }
-
-        return RefreshIndicator(
-          onRefresh: _refresh,
-          child: CommonTMIList(comics: docs),
-        );
-      },
+    if (!_started) return const SizedBox.shrink();
+    final comics = context.filtered(_comics);
+    return RefreshIndicator(
+      onRefresh: () => _load(restart: true),
+      child: CommonTMIList(
+        comics: comics,
+        controller: _scroll,
+        physics: const AlwaysScrollableScrollPhysics(),
+        contextMenu: _menu,
+        onItemSelected: _onMenuSelected,
+        footerBuilder: (_) => _footer(comics.isEmpty),
+      ),
     );
   }
 }

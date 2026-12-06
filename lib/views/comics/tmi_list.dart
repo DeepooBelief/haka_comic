@@ -6,6 +6,7 @@ class TMIList extends StatelessWidget {
   const TMIList({
     super.key,
     this.controller,
+    this.physics,
     this.itemCount,
     required this.itemBuilder,
     this.pageSelectorBuilder,
@@ -14,6 +15,7 @@ class TMIList extends StatelessWidget {
 
   /// 滑动控制器
   final ScrollController? controller;
+  final ScrollPhysics? physics;
 
   final int? itemCount;
 
@@ -60,6 +62,7 @@ class TMIList extends StatelessWidget {
 
           return CustomScrollView(
             controller: controller,
+            physics: physics,
             slivers: [
               if (pageSelectorBuilder != null) pageSelectorBuilder!(context),
               SliverGrid.builder(
